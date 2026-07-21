@@ -7,8 +7,8 @@ Everything runs with **`python3.11`** (ifcopenshell 0.8.5); plain `python3` lack
 The converter swaps each baked `IfcDoor`'s **Body** for a clean parametric golden-template rebuild
 (sized to the door's measured extents, coloured from its harvested styles) and **changes nothing
 else**. A door is "done" when it is (a) **manipulable** — its lining is a drivable parametric profile
-— and (b) embedded exactly as before (identity, placement, opening chain, FootPrint, styles all
-preserved), introducing no new schema errors.
+— and (b) embedded exactly as before (identity, placement, opening chain, styles all preserved; the
+stale 2D FootPrint is dropped — openIFC fix), introducing no new schema errors.
 
 ## Run it
 ```
@@ -23,8 +23,8 @@ inputs are never mutated (asserted by sha256 + mtime). Exit 0 = all pass.
 - **A — Conservation.** Counts of every other element/relationship type unchanged; door GlobalId
   multiset identical; fill/void edge count identical. `IfcRelDefinesByType` count invariant (the
   converter never mints a type).
-- **B — Preservation.** Openings unmoved; rebuilt doors keep their exact placement; `FootPrint`
-  preserved where present; source file byte-identical after the run.
+- **B — Preservation.** Openings unmoved; rebuilt doors keep their exact placement; the stale 2D
+  `FootPrint` is dropped (rebuilt doors are Body-only — openIFC fix); source file byte-identical after the run.
 - **C — Manipulable state.** Every rebuilt (marked) door is in the clean parametric state: ≥4 plain
   `IfcRectangleProfileDef` swept solids (a 4-bar lining + any panels/mullions/rails/track/handles),
   with **no** `IfcRectangleHollowProfileDef` (Gaudi mis-renders it — §6), all Body items styled.

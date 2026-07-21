@@ -177,10 +177,11 @@ def _door_world_bbox(d):
 
 def _is_manipulable(model, d):
     """True iff d is in the clean, parameter-drivable state the converter produces: its Body is ≥4
-    plain rectangular swept solids (a 4-bar lining + any panels / mullions / rails / track / rollers
-    / handles), with NO IfcRectangleHollowProfileDef (Gaudi mis-renders it, §6), every item styled.
-    A leafless cased opening is the 4 lining bars alone → minimum 4. Baked / mapped doors have no
-    rect swept solids → fail (the test's teeth)."""
+    plain rectangular swept solids (a 4-bar lining + any panels / mullions / rails / track / rollers /
+    handles; a POCKET door = half-open leaf + ladder pull [bar + 2 standoffs] = 4), with NO
+    IfcRectangleHollowProfileDef (Gaudi mis-renders it, §6), every item styled. Baked / mapped doors
+    have NO rect swept solids → fail (the test's teeth); the exact per-type count is pinned separately
+    by `_expected_item_count`."""
     solids = _solids(d)
     if len(solids) < 4:
         return False
@@ -242,18 +243,16 @@ def layer_B_preservation(c, before, after, src, sha0, mtime0):
             bad += 1
     c.check(bad == 0, f"[B] rebuilt doors keep original placement ({bad} drifted)")
 
-    # FootPrint preserved where the original had one (we swap only Body).
-    fp_before = {d.GlobalId for d in before.by_type("IfcDoor")
-                 if d.Representation and any(r.RepresentationIdentifier == "FootPrint"
-                                             for r in d.Representation.Representations)}
-    fp_lost = 0
-    for d in after.by_type("IfcDoor"):
-        if d.GlobalId in fp_before:
-            has = d.Representation and any(r.RepresentationIdentifier == "FootPrint"
-                                          for r in d.Representation.Representations)
-            if not has:
-                fp_lost += 1
-    c.check(fp_lost == 0, f"[B] FootPrint representation preserved ({fp_lost} lost)")
+    # FootPrint is intentionally DROPPED on every rebuilt door. It is a stale 2D plan projection of
+    # the original baked shape, and when two same-family doors share one mapped FootPrint the openIFC
+    # viewer drops their occurrence Body entirely (same failure as the window awning pair). Rebuilt
+    # doors are Body-only.
+    fp_kept = 0
+    for d in _marked(after):
+        if d.Representation and any(r.RepresentationIdentifier == "FootPrint"
+                                    for r in d.Representation.Representations):
+            fp_kept += 1
+    c.check(fp_kept == 0, f"[B] FootPrint dropped on rebuilt doors ({fp_kept} still present)")
 
     c.check(_sha(src) == sha0 and os.path.getmtime(src) == mtime0, "[B] source file untouched")
 
@@ -416,7 +415,7 @@ def _expected_item_count(knobs):
         # 3-sided lining (head + 2 jambs) + architrave (head + 2 legs) on both faces = 3 + 2*3 = 9.
         return 3 + 2 * 3
     if knobs.get("pocket"):
-        items = 3 + 1                             # 3-sided opening lining (head+2 jambs, no sill) + retracted leaf
+        items = 1 + 3                             # half-open leaf + ladder pull (bar + 2 standoffs); no lining/sill
     elif knobs.get("panelled") and n > 0:
         items = 4 + n * 7                         # outer lining + per-leaf (2 stiles + 3 rails + 2 recessed panels)
     elif (knobs.get("leaf_frame") or knobs.get("sliding")) and n > 0:

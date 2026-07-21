@@ -22,8 +22,10 @@ Each entry carries:
 NOTE (viewer-review items recorded for the architectural review, not yet changed):
   * DOOR_BARN is modelled as TWO leaves on one track (vs DOOR_SINGLE_BARN = one leaf); confirm the
     1-leaf-vs-2-leaf interpretation of the PDF "BARN" / "BARN+SINGLE" split.
-  * DOOR_POCKET's pull is proud of both faces; a real pocket pull is recessed.
   * bi-fold / combo panels are flat & coplanar (decision #3 — not articulated).
+  * DOOR_POCKET (2026-07-21 review): NO lining/sill; the leaf is shown HALF-OPEN (centred) + a ladder
+    pull on the leaf's LEADING edge — the "side that opens and closes" = the side the source leaf mass
+    sits on (its vertex mass along the width axis). The converter derives that side per instance.
 """
 
 # canonical nominal sizes (mm)
@@ -66,16 +68,22 @@ TYPES = {
         "DOUBLE_DOOR_SINGLE_SWING", [("LEFT", "SWINGING"), ("RIGHT", "SWINGING")],
         nom_w=_W_DOUBLE, is_external=True),
     "DOOR_INTERIOR_DOUBLE": _t(
-        "DOOR_INTERIOR_DOUBLE.ifc", "Interior double door — two divided-lite glass French leaves",
+        "DOOR_INTERIOR_DOUBLE.ifc", "Interior double door — two clear-glass French leaves",
+        # No `muntins` (divided-lite grille) — FormX wants clear glazed leaves for this type, so each
+        # leaf is a 4-bar stile/rail frame + a single clear glass lite (no applied grille, no lock rail).
         dict(panels=2, arrangement="side_by_side", glazed=True, handle="lever",
-             leaf_frame=True, muntins=True, hinges=True),
+             leaf_frame=True, hinges=True),
         "DOUBLE_DOOR_SINGLE_SWING", [("LEFT", "SWINGING"), ("RIGHT", "SWINGING")],
         nom_w=_W_DOUBLE),
 
     # ── sliding / pocket ───────────────────────────────────────────────────────
     "DOOR_POCKET": _t(
-        "DOOR_POCKET.ifc", "Pocket door — single leaf retracted into an in-wall pocket",
-        dict(panels=1, arrangement="side_by_side", glazed=False, handle="pull", pocket=True),
+        "DOOR_POCKET.ifc", "Pocket door — half-open sliding leaf + ladder pull (no lining / sill)",
+        # Visual tool: the pocket branch authors ONLY the leaf (shown half-open) + a ladder/bar pull, so
+        # nothing protrudes from the wall. `handle="none"` (the pull is authored inline in the pocket
+        # branch, NOT via _build_handles). The doorway side (which way it opens) is derived by the
+        # converter from the source geometry (OperationType is usually NOTDEFINED → it lives in the mesh).
+        dict(panels=1, arrangement="side_by_side", glazed=False, handle="none", pocket=True),
         "SLIDING_TO_LEFT", [("RIGHT", "SLIDING")], nom_w=_W_DOUBLE),
     "DOOR_SLIDING": _t(
         "DOOR_SLIDING.ifc", "Sliding door — fixed panel + sliding panel (offset, partially open)",

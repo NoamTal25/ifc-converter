@@ -128,17 +128,22 @@ def _ax3_matrix(p):
 
 
 def _solid_corners(solid):
-    """8 corners of a rectangle/hollow-profile IfcExtrudedAreaSolid, in the representation frame."""
+    """Corners of an IfcExtrudedAreaSolid in the representation frame — handles rectangle/hollow
+    profiles (4 rect corners) AND arbitrary closed profiles (the trapezoid frame strips + pane, whose
+    2D outline is the polyline's points). Kernel-free (§6)."""
     pr = solid.SweptArea
-    xd, yd = pr.XDim, pr.YDim
-    cx, cy = (pr.Position.Location.Coordinates if pr.Position else (0.0, 0.0))
     depth = solid.Depth
     M = _ax3_matrix(solid.Position)
+    if pr.is_a("IfcArbitraryClosedProfileDef"):
+        xy = [(p.Coordinates[0], p.Coordinates[1]) for p in pr.OuterCurve.Points]
+    else:   # IfcRectangleProfileDef (+ hollow subtype)
+        xd, yd = pr.XDim, pr.YDim
+        cx, cy = (pr.Position.Location.Coordinates if pr.Position else (0.0, 0.0))
+        xy = [(cx + sx * xd, cy + sy * yd) for sx in (-0.5, 0.5) for sy in (-0.5, 0.5)]
     pts = []
-    for sx in (-0.5, 0.5):
-        for sy in (-0.5, 0.5):
-            for sz in (0.0, 1.0):
-                pts.append((M @ np.array([cx + sx * xd, cy + sy * yd, sz * depth, 1.0]))[:3])
+    for (x, y) in xy:
+        for sz in (0.0, 1.0):
+            pts.append((M @ np.array([x, y, sz * depth, 1.0]))[:3])
     return np.array(pts)
 
 
@@ -174,17 +179,21 @@ def _solid_local_bbox(solid):
 
 def _is_manipulable(model, w):
     """True iff w is in the clean, parameter-drivable state the converter produces: its Body is ≥5
-    plain rectangular swept solids — a 4-bar lining + ≥1 inset pane (+ optional mullion/transom) —
+    plain swept solids — a 4-bar lining + ≥1 inset pane (+ optional mullion/transom) for an
+    orthogonal window, OR 4 mitred arbitrary-profile frame strips + 1 inset pane for a TRAPEZOID —
     with NO IfcRectangleHollowProfileDef (Gaudi mis-renders it, §6), every item styled, and at least
     one solid strictly inset on the face plane (a glazing pane within the lining border). Baked /
-    mapped windows have no rect swept solids → fail (the test's teeth)."""
+    mapped windows have no swept solids → fail (the test's teeth)."""
     solids = _solids(w)
     if len(solids) < 5:
         return False
     for s in solids:
         pr = s.SweptArea
-        # reject hollow profiles (test hollow FIRST — it IS-A IfcRectangleProfileDef, §6) + non-rects
-        if pr.is_a("IfcRectangleHollowProfileDef") or not pr.is_a("IfcRectangleProfileDef"):
+        # reject hollow profiles (test hollow FIRST — it IS-A IfcRectangleProfileDef, §6); accept
+        # plain rectangles (orthogonal windows) OR arbitrary closed profiles (trapezoid strips/pane).
+        if pr.is_a("IfcRectangleHollowProfileDef"):
+            return False
+        if not (pr.is_a("IfcRectangleProfileDef") or pr.is_a("IfcArbitraryClosedProfileDef")):
             return False
     styled = {st.Item for st in model.by_type("IfcStyledItem")}
     if any(s not in styled for s in solids):
@@ -245,18 +254,16 @@ def layer_B_preservation(c, before, after, src, sha0, mtime0):
             bad += 1
     c.check(bad == 0, f"[B] rebuilt windows keep original placement ({bad} drifted)")
 
-    # FootPrint preserved where the original had one (we swap only Body).
-    fp_before = {w.GlobalId for w in before.by_type("IfcWindow")
-                 if w.Representation and any(r.RepresentationIdentifier == "FootPrint"
-                                             for r in w.Representation.Representations)}
-    fp_lost = 0
-    for w in after.by_type("IfcWindow"):
-        if w.GlobalId in fp_before:
-            has = w.Representation and any(r.RepresentationIdentifier == "FootPrint"
-                                          for r in w.Representation.Representations)
-            if not has:
-                fp_lost += 1
-    c.check(fp_lost == 0, f"[B] FootPrint representation preserved ({fp_lost} lost)")
+    # FootPrint is intentionally DROPPED on every rebuilt window. It is a stale 2D plan projection
+    # of the original baked shape, and when two same-family windows share one mapped FootPrint the
+    # openIFC viewer drops their occurrence Body entirely (the Turnberry awning pair). Rebuilt
+    # windows are Body-only, matching the natively-clean windows that render in every viewer.
+    fp_kept = 0
+    for w in _marked(after):
+        if w.Representation and any(r.RepresentationIdentifier == "FootPrint"
+                                    for r in w.Representation.Representations):
+            fp_kept += 1
+    c.check(fp_kept == 0, f"[B] FootPrint dropped on rebuilt windows ({fp_kept} still present)")
 
     c.check(_sha(src) == sha0 and os.path.getmtime(src) == mtime0, "[B] source file untouched")
 
@@ -311,6 +318,28 @@ def _parametric_resize_check(c, split, axis, label):
         c.check(abs(b1 - b0) < 1e-6 * max(1.0, b0), f"[D-{label}] frame border constant")
 
 
+def _trapezoid_resize_check(c):
+    """Drive the SHARED trapezoid recipe at width W vs 1.5·W and confirm the frame scales with it and
+    the mitred border is held constant — the trapezoid analog of 'make it wider'. Also asserts the
+    silhouette stays a real trapezoid (5 solids: 4 frame strips + 1 inset pane)."""
+    def build(w, h_left, h_right):
+        f = ifcopenshell.file(schema="IFC4")
+        corners = [(-w / 2, -h_left / 2), (w / 2, -h_left / 2),
+                   (w / 2, -h_left / 2 + h_right), (-w / 2, h_left / 2)]
+        return WC.gg.build_trapezoid_items(
+            f, corners, WC.gg.LINING_DEPTH, frame_thk=WC.gg.LINING_THK, glaze_thk=WC.gg.GLAZE_THK,
+            center=(0.0, 0.0, WC.gg.LINING_DEPTH / 2.0), depth_dir=(0, 0, 1), width_dir=(1, 0, 0))
+    base = build(1200.0, 1500.0, 750.0)
+    wide = build(1800.0, 1500.0, 750.0)
+    c.check(len(base) == 5 and sum(1 for _, r in base if r == "frame") == 4
+            and sum(1 for _, r in base if r == "pane") == 1,
+            "[D-trapezoid] 4 frame strips + 1 pane")
+    ob, _ = _frame_inner_extents(base)
+    ow, _ = _frame_inner_extents(wide)
+    c.check(abs(ow[0] / ob[0] - 1.5) < 0.02, "[D-trapezoid] frame grew ~1.5x in width")
+    c.check(abs(ow[1] - ob[1]) < 1e-6 * max(1.0, ob[1]), "[D-trapezoid] height unchanged")
+
+
 def layer_D_manipulate(c, out, base_err):
     # PARAMETRIC RESIZE — exercise the shared recipe (it authored every rebuilt window) along each
     # face axis, for single + both split topologies. Border held constant = real 'make it wider'.
@@ -318,6 +347,7 @@ def layer_D_manipulate(c, out, base_err):
         tag = split or "single"
         _parametric_resize_check(c, split, 0, f"width/{tag}")
         _parametric_resize_check(c, split, 1, f"height/{tag}")
+    _trapezoid_resize_check(c)   # the non-rectangular recipe
 
     # MOVE — translate placement; window shifts rigidly (size preserved, GlobalId intact)
     m = ifcopenshell.open(str(out))
@@ -368,11 +398,13 @@ def layer_E_idempotency(c, out):
 
 
 # Pinned per-fixture rebuilt counts. A no-op / silent regression must trip this.
+# (Updated for the CSV-driven classifier: skylights are now FormX windows and rebuild — SAN_JUAN's
+#  skylight went 5→6; Turnberry's two '…-Double' units are now single-panel windows, same count.)
 BASELINE_REBUILT = {
-    "LEXFORD_OFFICE-C1.ifc": 6,                   # 7 windows, 1 trapezoid gated
-    "SAN_JUAN_CYPRESS_-_AUG_2-W1-L1.ifc": 5,      # 6 windows, 1 skylight gated
+    "LEXFORD_OFFICE-C1.ifc": 7,                   # 7 windows, all rebuilt (trapezoid now has a golden)
+    "SAN_JUAN_CYPRESS_-_AUG_2-W1-L1.ifc": 6,      # 6 windows, all rebuilt (skylight → awning single)
     "Sunflower_Sunflower_A_Sunflower_A_.ifc": 4,  # 5 windows, 1 bodiless 'Square Opening' skipped
-    "Turnberry_927_TURNBERRY_ADU-DEC_2_2025-C1.ifc": 8,   # 6 single + 2 double-horizontal
+    "Turnberry_927_TURNBERRY_ADU-DEC_2_2025-C1.ifc": 8,   # 8 single-panel (2 were named '…-Double')
 }
 
 

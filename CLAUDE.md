@@ -200,8 +200,8 @@ ifc-converter/
 | `reference/IFC Door Converter v1/IFC_door_converter_V1.py` | **Door converter v1 (v2.1 algorithm, measure-and-rebuild) — moved under `reference/` 2026-06-26, pending a golden-template v2. Paths fixed for the deeper location (`_ROOT = _HERE.parent.parent`).** Modular: `_classify`→`_rebuild_plan` makes a recipe `{panels, arrangement, folding, hardware}`; `_classify`→`_rebuild_plan` makes a recipe `{panels, arrangement, folding, hardware}`; `_assemble` composes a parts library (inline lining/pane/divider builders + `_build_handles`/`_door_depth`) into a **single frame layer** — outer lining + panes + dividers — plus a canonical **handle**, per class (French→lining+2 panes+mullion+2 levers, four-fold→4 panes+3 mullions, single-flush→lining+slab+lever, sliding→flush-pull, overhead→stacked+no handle). **Glazed doors measure their member layout 1-1** (border + pane widths + mullion from the transparent sub-solids, `_measure_layout`); opaque fall back to even-tiling. Panel count from the real `OperationType` enum (Name fallback); folding-depth clamp. Faithful (overall dims + glazed layout + colors/props measured/preserved) not pixel-identical. **Swaps only the Body, leaves `FootPrint` untouched** (match by `.id()`); gates non-rectangular + unreadable. **Self-contained.** Batch INPUT→OUTPUT `-D1`. | Reference; all 4 fixtures (11 doors) pass `verify()` |
 | `reference/IFC Door Converter v1/IFC door converter algorithm.md` | Door v1 living spec (mirrors the window algorithm doc); Step 2 holds the comprehensive door taxonomy. | Reference |
 | `reference/IFC Door Converter v1/test_door_converter.py` + `DOOR_CONVERTER_TESTING_AGENT.md` | Door v1 **automated manipulability tester** + its subagent spec. Mirrors the window tester: runs the converter on every `INPUT/` fixture in throwaway temps, re-derives invariants independently, manipulates each rebuilt door (resize/move/rotate), kernel-free, teeth + pinned `BASELINE_REBUILT`. Run `python3.11 "reference/IFC Door Converter v1/test_door_converter.py"`. | Reference; 4/4 pass; teeth verified |
-| `IFC Window Converter v2/` | **The golden-template-swap window converter (the go-forward §2a method, built 2026-06-25).** Classify→author golden→inject params→swap. Modules: `generate_goldens.py`→`golden_templates/*.ifc` (7 reviewable FormX golden templates), `golden_geometry.py` (the SHARED parametric recipe used by both the goldens and the converter — so output == golden, scaled), `classify_window.py` (Name→recipe, PDF taxonomy), `schema_adapter.py` (the per-IFC2X3/4/4X3 quirk locus), `IFC_window_converter_V2.py` (main, suffix `-WIN2`, swaps Body only, preserves FootPrint, authors `Pset_WindowCommon` + lining/panel props at the **occurrence** level — no 2nd `IfcWindowType`), `test_window_converter_v2.py` + `WINDOW_CONVERTER_V2_TESTING_AGENT.md`, `IFC window converter v2 algorithm.md`. **Self-contained.** | Built; `verify()` ALL PASS on all 4 ADUs (rebuilt 6/5/4/8; trapezoid+skylight+bodiless gated), 0 new validate errors, tester 4/4 (394 checks) teeth-verified. **Awaiting user viewer review of goldens + outputs.** |
-| `IFC Door Converter v2/` | **The golden-template-swap DOOR converter (go-forward §2a, built 2026-06-26).** Mirrors window v2 module-for-module. Modules: `door_types.py` (the **single source of truth** — 16 FormX door types; both the generator and classifier import it, so the catalog is edited in one place), `generate_goldens.py`→`golden_templates/*.ifc` (**16** reviewable goldens), `golden_door_geometry.py` (the SHARED recipe — `build_door_items` + `dims_in_units(scale)` so output == golden scaled, scale-correct in mm/ft), `classify_door.py` (Name→type per the PDF rules, tuned to real names), `schema_adapter.py` (IfcDoorType/IfcDoorStyle + styles + occurrence psets — never a 2nd type), `IFC_door_converter_V2.py` (main, suffix `-D2`, swaps Body only, preserves FootPrint + real Revit handedness, harvests the baked door's own colours, **folding-depth clamp**, authors `Pset_DoorCommon` + `FormX_Door_Window` + lining/panel props at the **occurrence** level), `test_door_converter_v2.py` (7 layers incl. a classification-multiset teeth layer) + `DOOR_CONVERTER_V2_TESTING_AGENT.md`, `IFC door converter v2 algorithm.md`. **Self-contained.** | Built; goldens 16/16 validate clean; `verify()` ALL PASS on all 4 ADUs (all 11 doors rebuilt 2/1/3/5), 0 new validate errors, tester 4/4 (276 checks) teeth-verified. **Awaiting FormX-architecture viewer review of goldens + outputs.** |
+| `IFC Window Converter v2/` | **The golden-template-swap window converter (the go-forward §2a method, built 2026-06-25).** Classify→author golden→inject params→swap. Modules: `generate_goldens.py`→`golden_templates/*.ifc` (**8** reviewable FormX golden templates incl. the non-rectangular `TRAPEZOID.ifc`), `golden_geometry.py` (the SHARED parametric recipe used by both the goldens and the converter — so output == golden, scaled; `build_window_items` for orthogonal + `build_trapezoid_items` for the convex-quad trapezoid), `classify_window.py` (Name→recipe, PDF taxonomy), `schema_adapter.py` (the per-IFC2X3/4/4X3 quirk locus), `IFC_window_converter_V2.py` (main, suffix `-WIN2`, swaps Body only, drops the stale FootPrint (openIFC fix §6), authors `Pset_WindowCommon` + lining/panel props at the **occurrence** level — no 2nd `IfcWindowType`), `test_window_converter_v2.py` + `WINDOW_CONVERTER_V2_TESTING_AGENT.md`, `IFC window converter v2 algorithm.md`; **`classification_ground_truth.csv`** (FormX's real name→type library) + **`test_classification_csv.py`** (100% regression harness, added 2026-07-20). **Self-contained.** | Built; `verify()` ALL PASS on all 4 ADUs (rebuilt **7/6/4/8**; skylight + trapezoid now rebuild, only Sunflower bodiless `GeometricSet` skipped), 0 new validate errors, tester 4/4 teeth-verified, CSV harness 100% (853 names). **Awaiting user viewer review of goldens (incl. trapezoid) + outputs.** |
+| `IFC Door Converter v2/` | **The golden-template-swap DOOR converter (go-forward §2a, built 2026-06-26).** Mirrors window v2 module-for-module. Modules: `door_types.py` (the **single source of truth** — 16 FormX door types; both the generator and classifier import it, so the catalog is edited in one place), `generate_goldens.py`→`golden_templates/*.ifc` (**16** reviewable goldens), `golden_door_geometry.py` (the SHARED recipe — `build_door_items` + `dims_in_units(scale)` so output == golden scaled, scale-correct in mm/ft), `classify_door.py` (Name→type per the PDF rules, tuned to real names), `schema_adapter.py` (IfcDoorType/IfcDoorStyle + styles + occurrence psets — never a 2nd type), `IFC_door_converter_V2.py` (main, suffix `-D2`, swaps Body only, drops the stale FootPrint (openIFC fix §6), preserves real Revit handedness, harvests the baked door's own colours, **folding-depth clamp**, authors `Pset_DoorCommon` + `FormX_Door_Window` + lining/panel props at the **occurrence** level), `test_door_converter_v2.py` (7 layers incl. a classification-multiset teeth layer) + `DOOR_CONVERTER_V2_TESTING_AGENT.md`, `IFC door converter v2 algorithm.md`; **`classification_ground_truth.csv`** (FormX's real name→type library) + **`test_classification_csv.py`** (100% regression harness, added 2026-07-20). **Self-contained.** | Built; goldens 16/16 validate clean; `verify()` ALL PASS on all 4 ADUs (all 11 doors rebuilt 2/1/3/5, unchanged after CSV alignment), 0 new validate errors, tester 4/4 teeth-verified, CSV harness 100% (572 names). **Awaiting FormX-architecture viewer review of goldens + outputs.** |
 | `IFC Housing Accessories Converter/` | **The PRESERVE-AND-TAG accessories converter (§5c, built 2026-06-26).** The 3rd converter — deliberately simpler: it does NOT rebuild geometry. For each non-structural accessory (furniture/plants/lights/plumbing/appliances/decor) it keeps the baked mesh VERBATIM and stamps one occurrence-level `FormX_Accessory` pset (AccessoryType + CatalogReference + Movable + Location + SourceClass + FormXConverted) as the move/replace hook. Modules: `accessory_types.py` (single source — ~10 type vocab + allow-list ROOTS + gate keywords + classify maps), `classify_accessory.py` (class-prior then name-refine), `schema_adapter.py` (4 pset-authoring helpers only), `IFC_accessory_converter_V1.py` (main, suffix `-ACC1`, scan 3 roots+dedup by `.id()`, gate trim/bodiless, tag, **PRESERVE-ONLY verify**), `test_accessory_converter_V1.py` (6 layers) + `ACCESSORY_CONVERTER_TESTING_AGENT.md`, `IFC accessory converter algorithm.md`. **Self-contained.** | Built; ZERO visual change; `verify()` ALL PASS on all 4 ADUs (tagged 9/7/36/51, gated 0/0/1/13), 0 new validate errors, idempotent, tester 4/4 (837 checks) teeth-verified. **Awaiting FormX viewer review.** |
 | `reference/Gal_Similar_Project_Refrences/` | Gal's three production tools (walls cleanup / levels organizer / floors definer) + their algorithm.md & testing docs. The **design template** (CLI shape, built-in `verify()`, "only-touch-your-element" discipline, testing methodology). *(moved under `reference/` 2026-06-26)* | Reference |
 | `INPUT_IFC_FILES_HERE/` | Real FormX ADUs — the converter's batch input **and** the tester's fixture corpus: `LEXFORD_OFFICE-C1` (IFC2X3), `SAN_JUAN_CYPRESS…-W1-L1` (IFC4X3, already through walls+levels), `Sunflower_A` (IFC2X3), `Turnberry…-C1` (IFC4). | Active |
@@ -288,11 +288,23 @@ Body**.
   mm in the build path; clamps keep features valid on narrow/odd doors. *(Both bugs the §7-trigger
   review caught — mm-globals-at-feet-scale would've made 32-ft handles; loose clamps gave negative
   panes on small subdivided doors — are fixed here.)*
-- **Classification (`classify_door.py`)** = PDF `IfcRoot.Name` rules in priority order, tuned to the
-  real names (OPENING · POCKET · BARN±SINGLE · bifold incl. real `four_fold` · SLIDING+PLY+GEM ·
-  SINGLE+FLUSH · INTERIOR+DOUBLE · INTERIOR+SINGLE · DOUBLE+EXTERIOR · SHOWER · SLIDE+SWING · SLIDING ·
-  → default SINGLE). Glazed from type default OR name "glass". **Deferred:** the side-by-side adjacency
-  rule (→ DOOR_BIFOLDING_SWING_COMBO) — no such pair in the ADUs.
+- **Classification (`classify_door.py`)** = PDF `IfcRoot.Name` rules in priority order, **reconciled to
+  FormX's real name→type library (2026-07-20, `classification_ground_truth.csv`, 572 labelled `IfcDoor`
+  names → 100% accuracy).** Order: OPENING · POCKET · BARN±SINGLE · BIFOLD(four_fold→glass /
+  interior|2-panel→2-panel / generic `folding`→glass) · NANAWALL/HSW→SLIDING · **INTERIOR+DOUBLE ·
+  INTERIOR+SINGLE · SINGLE+FLUSH** (interior rules now run **before** the bare flush rule, so
+  `Door-Interior-Single-Flush_Panel-Wood` → INTERIOR_SINGLE, not SINGLE_FLUSH — the 38-row bug the CSV
+  exposed) · DOUBLE+EXTERIOR · SHOWER · SLIDE+SWING · SLIDING · → default SINGLE. Fixes vs the first
+  pass: added `nanawall`/`hsw` folding-sliding walls → SLIDING; generic `folding` (Kolbe Ultra) →
+  BIFOLDING_GLASS; **retired the `sliding+ply+gem`→combo shortcut** (Ply_Gem triple = a sliding patio
+  door). Glazed from type default OR name "glass". Shipped `test_classification_csv.py` (teeth:
+  constant classifier < 100%). **Deferred:** the side-by-side adjacency rule (→ DOOR_BIFOLDING_SWING_COMBO)
+  — no such pair in the ADUs; the barn / slide-and-swing / combo types have goldens but no labelled name
+  in the library yet (reachable only by explicit naming). **Name gate (added post-audit):**
+  `garage`/`overhead`/`sectional`/`rolling` → gate (preserve + flag) — no FormX overhead type, BLANK in
+  the library, and a hinged-slab rebuild would corrupt the export (the §2b.9 gate rule). **Audit
+  hardenings** (OOD, corpus still 100%): `hsw` matched only as a model number (`hsw60`), dropped the
+  unreliable `patio`→sliding trigger, added window `glid`→slider (Andersen Gliding).
 - **Faithful to the baked door:** measured W·H·D + harvested surface styles (the converted door
   "takes on the baked door's colours/dimensions", per the user). **Folding-depth clamp** (`MAX_FOLD_DEPTH_M`)
   for bi-fold/combo (the four-fold exports partly folded → bbox depth lies). Canonical handles authored
@@ -310,7 +322,7 @@ Body**.
   relationship counts stay invariant) + `IfcDoorLiningProperties` + per-panel
   `IfcDoorPanelProperties` (lining/panel props authored **value-less** — entity + enums only — matching
   the flush FormX-native reference; dims ride on `Pset_DoorCommon` + `IfcDoor.OverallWidth/Height`, §6).
-  **Swaps Body only** (match by `.id()`), preserves FootPrint/identity/relationships. Suffix `-D2`;
+  **Swaps Body only** (match by `.id()`), **drops the stale 2D FootPrint** (openIFC fix, §6), preserves identity/relationships. Suffix `-D2`;
   marker `"FormX-D2 parametric door"`.
 - **Lining = 4 solid `IfcRectangleProfileDef` bars, NOT a hollow profile** (§6): Gaudi mis-renders
   `IfcRectangleHollowProfileDef`, leaving a pane↔frame "space"; four plain bars render flush everywhere.
@@ -319,7 +331,7 @@ Body**.
 
 Result: goldens 16/16 author clean (**0 validate errors each**, full param set). Converter: **all 11
 doors rebuilt** across the 4 ADUs (2/1/3/5), `verify()` ALL CHECKS PASSED, **0 new validate errors**,
-0.0 mm face-bbox drift, identity/placement/FootPrint preserved, idempotent. Tester
+0.0 mm face-bbox drift, identity/placement preserved (FootPrint now dropped — §6), idempotent. Tester
 (`test_door_converter_v2.py`) **4/4 fixtures, 276 checks, teeth-verified** — incl. a **layer G** that
 pins the rebuilt FormX-type multiset (forcing every door to one type FAILS it, where it slipped the
 count-only checks). **Gaudi pane↔frame "space" RESOLVED (2026-06-26, §6):** root cause was the
@@ -328,14 +340,16 @@ in Gaudi.
 
 **Design enrichment — all remaining types refined (2026-06-26).** Following the per-type Gaudi
 reviews (knob handle; double = two framed leaves; sliding = two overlapping framed sashes mimicking
-the real San Juan Cypress door, ✅ verified; pocket = opening-half lining + retracted leaf), the
+the real San Juan Cypress door, ✅ verified; pocket = opening-half lining + retracted leaf — **pocket
+later stripped to JUST the leaf 2026-07-21 per review, see decisions log**), the
 user asked to enrich every remaining type with the components omitted in the first pass. Driven by a
 design-research workflow (9 archetype agents + critic) and implemented in gated waves, the shared
 recipe `golden_door_geometry.build_door_items` now has per-type **modes** (`panelled`, `leaf_frame`
 +`muntins`, `sliding`, `pocket`, `combo`, `shower`, `barn`, `casing`) + post-steps (`bifold`
 fold-hardware, `astragal`, `hinges`, handles), composed from reusable helpers (`_panelled_leaf`,
 `_muntin_grid`, `_hinge_stack`, `_border_bars` with a `sill=` toggle). What each type gained is in
-the algorithm doc §4 (rail-and-stile panelled singles/doubles; French divided-lite muntin grid;
+the algorithm doc §4 (rail-and-stile panelled singles/doubles; French divided-lite muntin grid —
+**since removed from DOOR_INTERIOR_DOUBLE 2026-07-21 per review, now clear-glass leaves**;
 ledged-plank barn with track + strap hangers + floor guide; semi-frameless shower with pivot jamb +
 towel-bar pull; differentiated slide+swing combo; architrave-cased opening; fold-hinge knuckles on
 bifolds). **Discipline preserved:** solid axis-aligned rect boxes only (NO hollow profiles, NO
@@ -350,9 +364,10 @@ no degenerate dims; an adversarial review workflow (5 lenses → verify) found 2
 (barn plank role `panel`→`plank`; combo sliding hardware FRONT-mounted, not proud of both faces). The
 **cross-chat refinement tracker** lives at `IFC Door Converter v2/DOOR_REFINEMENT_CHECKLIST.md`.
 
-**Open:** Gaudi review of the 15 enriched goldens + `-D2` outputs (DOOR_SLIDING already ✅); deferred
-items still flagged — true out-of-plane bifold articulation, recessed pocket pull, the BARN
-1-vs-2-leaf split; HandFlipped/FacingFlipped derivation; adjacency-merge; pipeline orchestrator.
+**Open:** Gaudi review of the enriched goldens + `-D2` outputs (DOOR_SLIDING ✅; DOOR_INTERIOR_DOUBLE
+grille removed + DOOR_POCKET stripped to just-the-leaf, both 2026-07-21 per review); deferred
+items still flagged — true out-of-plane bifold articulation, the BARN 1-vs-2-leaf split;
+HandFlipped/FacingFlipped derivation; adjacency-merge; pipeline orchestrator.
 
 ---
 
@@ -365,15 +380,26 @@ recipe) → inject measured params → swap the Body**.
 - **FormX taxonomy = the PDF** (*IFC Standardizer: Template Gallery categorizing*):
   `SINGLE_PANEL_WINDOW` × {FIXED, CASEMENT, AWNING, SLIDER, DOUBLE_HUNG} +
   `DOUBLE_HORIZONTAL_WINDOW` (vertical mullion, L/R) + `DOUBLE_VERTICAL_WINDOW` (horizontal transom,
-  T/B) + `TRAPEZOID_WINDOW` (gated, no template yet). Classification is **name-keyword** driven and
-  *structural* (it picks the golden → the geometry).
+  T/B) + `TRAPEZOID_WINDOW` (non-rectangular golden, built 2026-07-20). Classification is
+  **name-keyword** driven and *structural* (it picks the golden → the geometry).
 - **Grounding reality vs the PDF:** no opening hosts >1 window in any ADU → the PDF's "merge two
   adjacent windows into a DOUBLE" never fires; the DOUBLE windows are *single* `IfcWindow`s named
   `…-Double` → name-driven, adjacency-merge **deferred**. `DOUBLE_HUNG` is a SINGLE panel subtype
-  (stacked sashes, horizontal transom), not a compound window. Skylight + trapezoid + bodiless
+  (stacked sashes, horizontal transom), not a compound window. Trapezoid + bodiless
   `GeometricSet` → **gated** (preserved, flagged). No-operation-keyword → default **FIXED**.
+- **Classifier reconciled to FormX's real name→type library (2026-07-20).** The user supplied
+  `classification_ground_truth.csv` (853 labelled `IfcWindow` names → window_type + panel_type).
+  `classify_window.py` now reproduces it **100%** (type 853/853; panel 100% on non-gated). Two
+  structural changes it forced: **(1) skylights are FormX windows, not gated** — `Skylight-Flat` →
+  SINGLE_PANEL_WINDOW/FIXED, `Skylight-Top-Hung` → SINGLE_PANEL_WINDOW/AWNING (checked before the
+  `hung` rule); SAN_JUAN's skylight now rebuilds (5→6). **(2) NO Revit name maps to DOUBLE_HORIZONTAL/
+  DOUBLE_VERTICAL** — even `Window-Casement-Double`/`Window-Sliding-Double` are single-panel windows
+  with an operation panel; the compound doubles are produced only by a future adjacency-merge pass,
+  never by name. **Trapezoid is now BUILT** (2026-07-20) — the first non-rectangular golden; see the
+  trapezoid note below. Shipped `test_classification_csv.py` (teeth: constant classifier
+  < 100%) as a permanent regression against the ground truth.
 - **Shared geometry recipe (`golden_geometry.py`)** is used by BOTH `generate_goldens.py` (writes
-  the 7 reviewable `golden_templates/*.ifc`) and the converter → a converted window is *provably
+  the 8 reviewable `golden_templates/*.ifc`) and the converter → a converted window is *provably
   identical to its golden, scaled*. Frame = **4 solid `IfcRectangleProfileDef` bars** (head + sill
   full-width, two jambs spanning the inner height) — NOT a hollow profile, which Gaudi mis-renders
   (§6); panes/mullion/transom = `IfcRectangleProfileDef`; extruded along the measured depth axis.
@@ -388,12 +414,12 @@ recipe) → inject measured params → swap the Body**.
 - **Per-schema quirks are centralized in `schema_adapter.py`** (the flagged locus, per the user's
   "modular + could have a divergent procedure per IFC type" steer): style wrapping, PredefinedType
   availability, `IfcWindowType` vs `IfcWindowStyle`. Every author helper degrades (skip+log).
-- **Swaps the Body only** (match by `.id()`, §6), preserves `FootPrint`/identity/relationships +
+- **Swaps the Body only** (match by `.id()`, §6), **drops the stale 2D `FootPrint`** (openIFC drops the Body of shared-footprint products — §6), preserves identity/relationships +
   styles harvested from the baked window. Suffix `-WIN2`; marker `"FormX-WIN2 parametric window"`.
 
-Result: `verify()` ALL CHECKS PASSED on all 4 ADUs — rebuilt **6/5/4/8** (LEXFORD trapezoid,
-SAN_JUAN skylight, Sunflower bodiless gated), **0 new validate errors**, idempotent. Tester
-(`test_window_converter_v2.py`) **4/4 fixtures, 394 checks, teeth-verified**.
+Result: `verify()` ALL CHECKS PASSED on all 4 ADUs — rebuilt **7/6/4/8** (only Sunflower's bodiless
+`GeometricSet` "Square Opening" skipped), **0 new validate errors**, idempotent. Tester
+(`test_window_converter_v2.py`) **4/4 fixtures, teeth-verified**; CSV harness 100% (853 names).
 
 **Gaudi pane↔frame "space" RESOLVED (2026-06-26, §6).** The earlier glazing-seating iterations
 (recess→0, lapped→flush, full-height mullion) did NOT move it because the cause was not the glazing:
@@ -402,8 +428,27 @@ opening. A 3-window side-by-side test (hollow frame = gap, 4 solid bars = flush,
 confirmed by the user in Gaudi, pinned it. **Fix:** `build_window_items` now authors the frame as 4
 solid bars; user confirmed `-WIN2` renders flush.
 
-**Open:** skylight/trapezoid templates; HandFlipped/FacingFlipped derivation; adjacency-merge;
-pipeline orchestrator. (Gaudi gap + golden/`-WIN2` viewer review now resolved.)
+**Trapezoid window — BUILT (2026-07-20), the first NON-rectangular golden.** The library maps 27 rows
+(3 families: Marvin `Direct_Glaze_Trapezoid`, `TRAPEZOID FIXED TALL`, `trapezoid 42 x 163`) to
+`TRAPEZOID_WINDOW`; the only one in the 4 ADUs is LEXFORD's — a right-trapezoid rake window (horizontal
+sill, unequal vertical jambs 2.167 ft / 0.421 ft, sloped head; fill 0.60). Recipe
+(`golden_geometry.build_trapezoid_items`, golden `TRAPEZOID.ifc`): a **general convex quad** — frame =
+**4 mitred solid `IfcArbitraryClosedProfileDef` strips** (one per edge, tiling the border between the
+outer quad and an inward-offset inner quad) + **1 inset solid pane**; all SOLID profiles (no hollow →
+renders flush like the 4-bar rectangle frame). The converter recovers the instance's **4 silhouette
+corners** (`_trapezoid_corners`: convex hull → drop near-collinear vertices → gate unless exactly a
+convex quad), measured in the SAME `depth_dir × width_dir` basis it authors in (a raw-axis projection
+silently Y-mirrors the slope — a trapezoid is asymmetric under Y-flip and the bbox-drift check can't
+catch it; fixed). It **skips the fill-ratio gate** for trapezoids (they're deliberately non-rect) and
+gates only a non-quad silhouette. LEXFORD trapezoid rebuilds at 0.0 mm face drift, round-trip corner
+match 0.00000, verify ALL PASS, 0 new validate errors. Golden validates clean (fill 0.75) + tessellates
+to a real trapezoid. **Awaiting Gaudi viewer review** (first arbitrary-profile golden).
+
+**Open:** skylight golden refinement (currently rebuilt with the single-panel template in the
+skylight's own frame — geometrically lands correct, viewer review pending); HandFlipped/FacingFlipped
+derivation; adjacency-merge (the only path to the compound DOUBLE_* types); pipeline orchestrator.
+(Gaudi gap + golden/`-WIN2` viewer review now
+resolved.)
 
 ---
 
@@ -462,6 +507,29 @@ contained in the `GRADE` storey → tagged Outdoor).
 ## 6. Findings & gotchas (cross-cutting — apply to EVERY converter)
 
 Hard-won, generalizable lessons (window converter was where they surfaced):
+
+- **✅ ROOT-CAUSED + FIXED (2026-07-21): openIFC drops a rebuilt element's Body when it also
+  carries a *shared* mapped `FootPrint` — both v2 converters now DROP the FootPrint (Body-only
+  output).** Symptom: Turnberry's `Window-Awning-Single 48"×24"` pair rendered as ONLY the flat
+  plan-outline lines at the sill in the **openIFC** web viewer (no frame, no glass), while the other
+  6 windows rendered fine. The data was correct — ifcopenshell tessellated both as normal 5-box
+  solids in the right place, `verify()` ALL PASS, 0 new validate errors. Root cause: that pair is
+  the only one whose two occurrences **share a single footprint `IfcMappedItem`/`RepresentationMap`**
+  (Revit exports identical family instances that way), and openIFC drops the occurrence Body of a
+  shared-footprint product, drawing only the Plan/Annotation `IfcGeometricSet` (the lines).
+  **Disproved en route (don't re-chase):** it is NOT the shared `IfcWindowType`/type map — the Fixed
+  windows *also* share a type (n=2) and render; dropping the type's stale `IfcAdvancedBrep` Body map
+  changed nothing in openIFC. **Decisive test:** a Body-only copy of the awning pair (footprint
+  stripped) rendered — user-confirmed in openIFC. **Fix:** after `_swap_body`, `_drop_footprint`
+  (both converters) removes the FootPrint shaperep + its per-occurrence mapped item (never the shared
+  `IfcRepresentationMap`), so every rebuilt window/door is **Body-only** — matching the natively-clean
+  windows that render in every viewer. The footprint was a stale 2D projection of the *original*
+  baked shape anyway (never regenerated for the rebuild). Both testers' `[B]` check inverted
+  ("FootPrint preserved" → "FootPrint dropped"); all fixtures verify ALL PASS, testers 4/4. **Latent
+  in doors too** (KIOWA's shared-footprint door pair `#130848`), fixed by the same code — though
+  KIOWA is no longer in the input set, so its stale `-D2` output predates the fix. *(If FormX ever
+  needs plan-view footprints, the alternative is to **de-share** them — give each element its own
+  copy — rather than drop; dropping is simpler + proven against openIFC.)*
 
 - **✅ ROOT-CAUSED (geometry) + FIXED (2026-06-26): the Gaudi pane↔frame "space" was the
   `IfcRectangleHollowProfileDef` frame, NOT properties.** Gaudi mis-renders the hollow profile —
@@ -562,11 +630,18 @@ Hard-won, generalizable lessons (window converter was where they surfaced):
 
 | Decision | Rationale | Status |
 |---|---|---|
+| **Window + Door v2: DROP the stale 2D `FootPrint` on rebuilt elements (Body-only output)** | openIFC drops the occurrence Body of any product carrying a *shared* mapped FootPrint, rendering only the flat plan lines (Turnberry awning window pair; latent on KIOWA doors). The footprint is a stale projection of the original baked shape, not regenerated for the rebuild, and unneeded for FormX's 3D model. `_drop_footprint` (both converters, after `_swap_body`) removes it; rebuilt elements are Body-only, matching the natively-clean windows that render in every viewer. User-confirmed the Body-only awning pair renders in openIFC. Testers' `[B]` check inverted; all fixtures verify ALL PASS, testers 4/4. **Alt if plan footprints are ever needed:** de-share (own copy per element) instead of drop. | **Active (set 2026-07-21)** |
+| **Door v2: DOOR_POCKET = half-open sliding leaf + ladder pull, no lining/sill, opens the IFC-indicated way** | FormX viewer review (2 rounds): visual tool, so ONLY the door part — the in-wall doorway lining was protruding through the wall, and a pocket door has no sill. Dropped the 3-sided lining; the leaf is shown **HALF-OPEN** (centred, cx=0 → covers half the doorway, recedes into the wall pocket) since a full-half leaf "covered too much"; added a **ladder pull** (long vertical bar on 2 standoffs) per the user's screenshot, on the leaf's **leading edge** = the "side that opens and closes" = the side the **source leaf mass** sits on (its vertex mass along the width axis); the converter derives it per instance (`OperationType` is NOTDEFINED). (Leaf recede direction reads correctly from the centred leaf + the real wall; only the handle side is a choice — an earlier pass put it on the opposite edge, which the user flagged as wrong.) 4 solids (leaf + bar + 2 standoffs). `verify()` pocket drift = protrusion beyond the original footprint (not full-bbox equality). Goldens 16/16 clean, tester 4/4, verify ALL PASS (0.0 mm), both Sunflower pulls on the correct (opposite) doorway sides. | **Active (set 2026-07-21)** |
+| **Door v2: remove the divided-lite grille from DOOR_INTERIOR_DOUBLE (clear-glass French leaves)** | FormX viewer review: this type should be clear glazed leaves, not divided-lite. Dropped `muntins=True` from its `door_types.py` recipe → the whole applied grille assembly (3 muntin bars + the embedded lock rail) is no longer authored (golden 30→22 solids; converted doors likewise). The `muntins` mode + `_muntin_grid` helper are retained but now used by NO type; the tester's `_expected_item_count` auto-adjusts. Goldens 16/16 clean, door tester 4/4, verify ALL PASS. | **Active (set 2026-07-21)** |
+| **Window + Door v2: classifiers reconciled to FormX's real name→type library (the two ground-truth CSVs)** | User supplied `IfcDoor`/`IfcWindow` CSVs mapping real Revit `IfcRoot.Name` → FormX type. Both classifiers now reproduce them 100% (door 572, window 853 labelled names). Fixed door bugs (interior-before-flush ordering, nanawall/hsw→sliding, generic folding→glass, retired ply+gem→combo). CSVs committed as fixtures + `test_classification_csv.py` regression harness (teeth: constant classifier < 100%) in each converter dir. | **Active (set 2026-07-20)** |
+| **Windows: skylights BUILD as SINGLE_PANEL_WINDOW (not gated); no name maps to DOUBLE_HORIZONTAL/VERTICAL** | The library labels all 67 skylight rows SINGLE_PANEL_WINDOW (top-hung→AWNING, flat→FIXED) and every `…-Double` unit SINGLE_PANEL_WINDOW. So skylights are un-gated (rebuilt in their own measured local frame → land correct; SAN_JUAN 5→6) and the name classifier no longer emits the compound DOUBLE_* types (those await the deferred adjacency-merge). | **Active (set 2026-07-20)** |
+| **Windows: TRAPEZOID_WINDOW built via the first NON-rectangular golden** | Following the CSV un-gate, built `TRAPEZOID.ifc` + `build_trapezoid_items` — a general convex quad: 4 mitred solid `IfcArbitraryClosedProfileDef` frame strips + 1 inset solid pane (all solids → flush like the 4-bar rectangle frame). Converter recovers the instance's 4 silhouette corners (hull → drop-collinear → gate non-quad), measured in the same `depth_dir×width_dir` basis it authors in (else the slope Y-mirrors — bbox-drift can't catch it). Skips the fill-ratio gate for trapezoids. LEXFORD's rake trapezoid rebuilds: 0.0 mm drift, round-trip corners 0.00000, 0 new validate errors, tester 4/4. **Open user call:** Gaudi review of the first arbitrary-profile golden. | **Active (set 2026-07-20)** |
+| **Doors: gate `garage`/`overhead`/`sectional`/`rolling` by name (preserve + flag)** | An adversarial audit workflow (independent re-parse confirmed 100%/0-discrepancy) flagged that garage doors — BLANK/unassigned in the library, no FormX overhead type — were defaulting to `DOOR_SINGLE` and would rebuild as a ~16 ft hinged swing slab, corrupting the export and violating the project's own §2b.9/§6 gate-and-preserve rule. Gated instead (same disposition as the trapezoid window). Also hardened 3 OOD footguns (hsw→model-number-anchored, dropped patio→sliding, added window glid→slider); corpus accuracy stays 100%. **Open user call:** gate now (done) vs. add an overhead FormX type later. | **Active (set 2026-07-20)** |
 | **Door v2: enrich all golden door types with realistic components (modes + helpers in the shared recipe)** | After per-type Gaudi reviews, the user asked to add the components the first pass omitted. Implemented as composable recipe modes (`panelled`/`leaf_frame`+`muntins`/`combo`/`shower`/`barn`/`casing`/`pocket`/`sliding`) + post-steps (`bifold`/`astragal`/`hinges`) from reusable helpers, keeping the hard constraints (solid axis-aligned rects, CANON-mm scale-correctness, fixed per-mode solid count mirrored by the tester, single-source role→bucket). Goldens 16/16 clean, tester 4/4, converter verify ALL PASS, feet-scale stress + adversarial review (2 fixes) clean. See §5b + algorithm §4. | **Active (set 2026-06-26)** |
 | **Go-forward: golden-template-swap supersedes measure-and-rebuild (project-wide)** | Team confirmed FormX has an element-type catalog + golden template IFCs. Classify → instantiate FormX's template + inject params *matches* FormX's catalog; code-authored neutral templates only *approximate* it (window v1 / door v2.1 kept as reference, not deleted). New window converter built fresh under this method. | **Active (set 2026-06-25)** |
 | **Window v2: golden geometry = a SHARED code recipe (not runtime entity-transplant from the .ifc)** | The 7 golden `.ifc`s are the reviewable contract; `golden_geometry.py` authors them AND the converted instances, so output == golden scaled. Robust across IFC2X3/4/4X3 + feet/mm (cross-schema entity transplant is brittle). Modular, with `schema_adapter.py` as the per-IFC-type locus. (User steer: "proceed with what works, but modular + keep per-IFC-type divergence in mind.") | **Active (set 2026-06-25)** |
 | **Window v2: author FormX params at OCCURRENCE level, never a 2nd `IfcWindowType`** | Revit windows are already typed; `IfcRelDefinesByType` is `[0:1]`. `Pset_WindowCommon` + lining/panel props attach via `IfcRelDefinesByProperties` (many-per-element). The PDF contract is the Pset + Name, not a type entity. | **Active (set 2026-06-25)** |
-| **Window v2 edge dispositions: skylight + trapezoid + bodiless → gate; no-keyword → FIXED** | Skylight/trapezoid aren't FormX parametric types yet (PDF); bodiless `GeometricSet` has no readable solid → preserve+flag, don't corrupt. FIXED is the safe default panel. | **Active (set 2026-06-25)** |
+| **Window v2 edge dispositions: skylight + trapezoid + bodiless → gate; no-keyword → FIXED** | Skylight/trapezoid aren't FormX parametric types yet (PDF); bodiless `GeometricSet` has no readable solid → preserve+flag, don't corrupt. FIXED is the safe default panel. | **Partly superseded (2026-07-20):** the CSV un-gated skylights (build as single) and a trapezoid golden was built — both now REBUILD. Only bodiless `GeometricSet` still gates. FIXED default stands. |
 | **Door v2: built mirroring window v2, with `door_types.py` as the single source of truth** | Both `generate_goldens.py` + `classify_door.py` import one 16-type table → the catalog is edited in one place ("come back and update the doors later"). Same shared-recipe / occurrence-Pset / Body-swap / verify+teeth backbone. | **Active (set 2026-06-26)** |
 | **Door v2: recipe is scale-correct via `dims_in_units(scale)` (no mm in the build path)** | The shared recipe is driven by the converter at feet scale; hard-coded mm constants would've authored 32-ft handles + loose clamps gave negative panes on narrow subdivided doors (both caught by the adversarial golden review). All linear dims flow from a canonical mm table converted to file units. | **Active (set 2026-06-26)** |
 | **Door v2: author all 16 PDF types as goldens + model canonical handles; clean-&-simplified first pass** | User decisions (2026-06-26): one golden per type (parity); handles authored (door v1 viewer regression was missing handles) though not a FormX param; bifold/combo flat, barn = track+rollers, pocket pull proud, DOOR_OPENING = cased opening — all flagged for the FormX-architecture viewer review to refine. | **Active (set 2026-06-26)** |

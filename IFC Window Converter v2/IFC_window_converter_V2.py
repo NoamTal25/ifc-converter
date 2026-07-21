@@ -22,7 +22,9 @@ How this differs from v1 (which authored one neutral hollow-frame+pane for every
 Preserved verbatim from v1: edit-a-copy, measure-the-element's-own-bbox, preserve
 GlobalId/ObjectPlacement + the opening→fill→void→host chain + spatial containment, carry surface
 styles forward, gate non-rectangular / unreadable windows, built-in verify(). The **Body**
-representation is swapped in place (matched by ``.id()`` — §6 gotcha); **FootPrint is preserved**.
+representation is swapped in place (matched by ``.id()`` — §6 gotcha); the stale 2D **FootPrint is
+dropped** so rebuilt windows are Body-only (a shared mapped FootPrint makes openIFC drop the Body —
+see ``_drop_footprint``).
 
 Output is written with the suffix "-WIN2" before the extension. Self-contained (ifcopenshell only).
 
@@ -142,6 +144,67 @@ def _face_fill_ratio(verts):
     return _hull_area_2d(verts[:, [u, w]]) / bbox
 
 
+def _convex_hull_2d(pts):
+    """CCW convex-hull vertices of 2D points (Andrew's monotone chain)."""
+    pts = sorted(set(map(tuple, np.round(pts, 6).tolist())))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _dominant_corners(hull, ang_tol_deg=8.0):
+    """Drop near-collinear hull vertices (turn < ang_tol°) → the dominant corners. A clean
+    trapezoid silhouette (frame slab discretised finely) reduces to exactly its 4 corners."""
+    if len(hull) <= 3:
+        return hull
+    P = [np.asarray(p, float) for p in hull]
+    n = len(P)
+    keep = []
+    for i in range(n):
+        v1 = P[i] - P[(i - 1) % n]
+        v2 = P[(i + 1) % n] - P[i]
+        L1, L2 = np.hypot(*v1), np.hypot(*v2)
+        if L1 < 1e-9 or L2 < 1e-9:
+            continue
+        turn = np.degrees(np.arccos(np.clip(np.dot(v1, v2) / (L1 * L2), -1.0, 1.0)))
+        if turn > ang_tol_deg:
+            keep.append(tuple(P[i]))
+    return keep
+
+
+def _trapezoid_corners(verts, win):
+    """Recover the 4 silhouette corners of a trapezoid window in (width, height) coords RELATIVE TO
+    the local bbox center (the form ``golden_geometry.build_trapezoid_items`` expects). Returns the
+    4 corners, or None if the silhouette isn't a clean convex quad (→ converter preserves + flags).
+
+    Corners are projected onto the SAME 2D basis ``build_trapezoid_items`` authors in — profile +X →
+    ``width_dir``, profile +Y → the extrusion's height direction ``depth_dir × width_dir`` (NOT the
+    raw ``hi`` axis, whose sign depends on the axis handedness). Measuring in this exact basis makes
+    the rebuild reproduce the silhouette faithfully — a trapezoid is asymmetric under Y-flip, so a
+    raw-axis projection would silently mirror the slope (the bbox-drift check can't catch it)."""
+    center, ext, di, wi, hi, dirs = _axes_from_bbox(verts, win)
+    depth_dir, width_dir, _ = dirs
+    height_dir = np.cross(np.asarray(depth_dir, float), np.asarray(width_dir, float))
+    rel = verts - np.asarray(center, float)
+    pts = np.column_stack([rel @ np.asarray(width_dir, float), rel @ height_dir])
+    corners = _dominant_corners(_convex_hull_2d(pts))
+    return corners if len(corners) == 4 else None
+
+
 def _world_bbox(win):
     sh = geom.create_shape(_GEOM_WORLD, win)
     v = np.array(sh.geometry.verts, dtype=float).reshape(-1, 3)
@@ -249,6 +312,34 @@ def _swap_body(model, win, new_items, ctx):
         prod.Representations = tuple(prod.Representations) + (new_body,)
 
 
+def _drop_footprint(model, win):
+    """Remove the window's FootPrint representation after the Body rebuild.
+
+    The FootPrint is a stale 2D plan projection of the ORIGINAL baked shape (we rebuild only the
+    Body and never regenerate the footprint). Worse, Revit exports it as an ``IfcMappedItem``, and
+    when two same-family windows SHARE one footprint mapped representation the openIFC web viewer
+    drops their occurrence Body entirely — only the flat plan lines render (this is exactly the
+    Turnberry awning pair). Dropping it makes every rebuilt window Body-only, matching the
+    natively-clean windows that render in every viewer. Removes only the per-occurrence shaperep
+    + its per-occurrence mapped item; never the shared IfcRepresentationMap (kept by the
+    IfcWindowType). If FormX ever needs plan-view footprints, the alternative is to de-share them
+    (give each window its own copy) rather than preserve the shared one."""
+    prod = win.Representation
+    if not prod:
+        return
+    keep, foot = [], []
+    for r in (prod.Representations or []):
+        (foot if r.RepresentationIdentifier == "FootPrint" else keep).append(r)
+    if not foot or not any(r.RepresentationIdentifier == "Body" for r in keep):
+        return                                    # never leave a window with no Body
+    for r in foot:
+        for it in list(r.Items or []):
+            if len(model.get_inverse(it)) <= 1:   # per-occurrence mapped item; keep shared RepMap
+                model.remove(it)
+        model.remove(r)
+    prod.Representations = tuple(keep)
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Re-author one window
 # ══════════════════════════════════════════════════════════════════════════════
@@ -260,8 +351,10 @@ def _ctx_for_body(win):
     return rep.Representations[0].ContextOfItems if rep and rep.Representations else None
 
 
-def reauthor_window(model, win, scale, recipe, owner):
-    """Rebuild win as its golden template, sized to its measured extents. Returns the local ext."""
+def reauthor_window(model, win, scale, recipe, owner, corners=None):
+    """Rebuild win as its golden template, sized to its measured extents. Returns the local ext.
+    For a trapezoid (recipe['shape']=='trapezoid') the caller passes the measured 4-corner silhouette
+    and the shared trapezoid recipe is used; otherwise the rectangle recipe (single / split)."""
     verts = _local_verts(win, scale)
     center, ext, di, wi, hi, dirs = _axes_from_bbox(verts, win)
     depth_dir, width_dir, _ = dirs
@@ -269,14 +362,21 @@ def reauthor_window(model, win, scale, recipe, owner):
 
     glass, frame_style = _harvest_styles(model, win)        # read BEFORE swapping the Body
 
-    items = gg.build_window_items(
-        model, width, height, depth,
-        frame_thk=FRAME_THK_M / scale, glaze_thk=GLAZE_THK_M / scale,
-        bar_thk=BAR_THK_M / scale, split=recipe["split"],
-        center=tuple(center), depth_dir=depth_dir, width_dir=width_dir)
+    if recipe.get("shape") == "trapezoid":
+        items = gg.build_trapezoid_items(
+            model, corners, depth,
+            frame_thk=FRAME_THK_M / scale, glaze_thk=GLAZE_THK_M / scale,
+            center=tuple(center), depth_dir=depth_dir, width_dir=width_dir)
+    else:
+        items = gg.build_window_items(
+            model, width, height, depth,
+            frame_thk=FRAME_THK_M / scale, glaze_thk=GLAZE_THK_M / scale,
+            bar_thk=BAR_THK_M / scale, split=recipe["split"],
+            center=tuple(center), depth_dir=depth_dir, width_dir=width_dir)
 
     _apply_styles(model, items, glass, frame_style)
     _swap_body(model, win, items, _ctx_for_body(win))
+    _drop_footprint(model, win)                     # Body-only (see _drop_footprint: openIFC fix)
 
     _author_formx_apparatus(model, win, recipe, owner, scale, width, height, depth)
 
@@ -361,16 +461,26 @@ def convert(src_path, out_path):
             continue
         try:
             verts = _local_verts(w, scale)
-            fill = _face_fill_ratio(verts)
-            if fill < FILL_MIN:
-                stats["kept-nonrect"] += 1
-                print(f"  [keep]    {nm[:46]:46}  non-rectangular (fill {fill:.2f}) → preserved")
-                continue
+            corners = None
+            if recipe.get("shape") == "trapezoid":
+                # A trapezoid is intentionally non-rectangular → skip the fill-ratio gate; gate
+                # instead on whether the silhouette recovers a clean convex quad.
+                corners = _trapezoid_corners(verts, w)
+                if corners is None:
+                    stats["kept-nonrect"] += 1
+                    print(f"  [keep]    {nm[:46]:46}  trapezoid silhouette not a clean quad → preserved")
+                    continue
+            else:
+                fill = _face_fill_ratio(verts)
+                if fill < FILL_MIN:
+                    stats["kept-nonrect"] += 1
+                    print(f"  [keep]    {nm[:46]:46}  non-rectangular (fill {fill:.2f}) → preserved")
+                    continue
             if _body_shaperep(w) is None:
                 stats["kept-nobody"] += 1
                 print(f"  [keep]    {nm[:46]:46}  no Body representation → preserved")
                 continue
-            reauthor_window(model, w, scale, recipe, owner)
+            reauthor_window(model, w, scale, recipe, owner, corners=corners)
             stats["rebuilt"] += 1
             print(f"  [rebuilt] {nm[:46]:46}  → {recipe['formx_type']} ({recipe['reason']})")
         except Exception as e:

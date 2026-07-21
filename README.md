@@ -84,9 +84,12 @@ python3.11 "IFC Window Converter v2/IFC_window_converter_V2.py" path/to/in.ifc p
 Output gets the `-WIN2` suffix. The original is **never modified** (the converter works on a copy).
 A built-in `verify()` runs after every conversion and prints a pass/fail report.
 
-> **Viewer note:** outputs render correctly in Blender, ifcopenshell, and full IFC kernels. The
-> web-based **openIFC** viewer skips the hollow-profile window frames, so converted windows may look
-> blank there — a renderer limitation, not a data problem.
+> **Viewer note:** outputs render in Blender, ifcopenshell, full IFC kernels, and the web-based
+> **openIFC** viewer. Two choices keep openIFC happy: the frame is **4 solid bars** (openIFC skips
+> `IfcRectangleHollowProfileDef` frames), and rebuilt windows are **Body-only** — the stale 2D
+> `FootPrint` is dropped, because openIFC drops the occurrence Body of any element that carries a
+> *shared* mapped footprint (this made the Turnberry awning-window pair render as bare plan lines).
+> See CLAUDE.md §6.
 
 ---
 

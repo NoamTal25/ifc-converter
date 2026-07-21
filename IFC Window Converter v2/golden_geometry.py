@@ -60,6 +60,100 @@ def _rect(f, xdim, ydim, cx=0.0, cy=0.0):
                            Position=_ax2(f, cx, cy), XDim=float(xdim), YDim=float(ydim))
 
 
+def _poly_profile(f, pts):
+    """A solid closed-polygon profile (``IfcArbitraryClosedProfileDef``) from 2D (x=width, y=height)
+    points. Explicitly closed (first point repeated). Used for non-rectangular members (trapezoid
+    frame strips + pane) — a SOLID arbitrary profile, never a hollow ring, so it renders flush in
+    every viewer (the §6 Gaudi lesson only bit ``IfcRectangleHollowProfileDef``)."""
+    cpts = [_pt(f, float(x), float(y)) for (x, y) in pts]
+    cpts.append(cpts[0])
+    line = f.create_entity("IfcPolyline", Points=cpts)
+    return f.create_entity("IfcArbitraryClosedProfileDef", ProfileType="AREA", OuterCurve=line)
+
+
+def _signed_area(pts):
+    a = 0.0
+    n = len(pts)
+    for i in range(n):
+        x1, y1 = pts[i]; x2, y2 = pts[(i + 1) % n]
+        a += x1 * y2 - x2 * y1
+    return a / 2.0
+
+
+def _ensure_ccw(pts):
+    """Return pts wound counter-clockwise (positive signed area)."""
+    return list(pts) if _signed_area(pts) > 0 else list(pts)[::-1]
+
+
+def _inset_convex(pts, d):
+    """Inset a convex CCW polygon inward by distance ``d`` (mitred corners, like a picture frame).
+
+    Each edge is offset inward along its inward normal by ``d``; the inset vertex is the intersection
+    of the two offset edge-lines meeting at that vertex. Returns the new CCW vertex list, or ``None``
+    if the shape collapses (inset larger than the polygon can bear) or an edge is degenerate."""
+    n = len(pts)
+    P = [np.asarray(p, float) for p in pts]
+    lines = []
+    for i in range(n):
+        e = P[(i + 1) % n] - P[i]
+        L = float(np.hypot(e[0], e[1]))
+        if L < 1e-9:
+            return None
+        t = e / L
+        nrm = np.array([-t[1], t[0]])       # inward normal for a CCW polygon
+        lines.append((P[i] + nrm * d, t))
+    out = []
+    for i in range(n):
+        p0, t0 = lines[(i - 1) % n]          # edge arriving at vertex i
+        p1, t1 = lines[i]                    # edge leaving vertex i
+        A = np.array([[t0[0], -t1[0]], [t0[1], -t1[1]]])
+        if abs(A[0, 0] * A[1, 1] - A[0, 1] * A[1, 0]) < 1e-9:
+            return None                      # parallel edges → no clean corner
+        s = np.linalg.solve(A, p1 - p0)
+        out.append(tuple((p0 + s[0] * t0).tolist()))
+    if _signed_area(out) <= 1e-9:
+        return None
+    return out
+
+
+def build_trapezoid_items(f, corners, depth, *, frame_thk, glaze_thk,
+                          center=(0.0, 0.0, 0.0), depth_dir=(0.0, 0.0, 1.0),
+                          width_dir=(1.0, 0.0, 0.0)):
+    """Author a TRAPEZOID (any convex quad) fixed window: four solid frame strips (one per edge) +
+    one inset solid pane. The frame is the border between the outer quad and an inward-offset inner
+    quad, tiled as four mitred solid strips — the direct analog of the rectangle recipe's four solid
+    bars, so it renders flush (no hollow profile, §6).
+
+    ``corners``: 4 ``(x=width, y=height)`` points RELATIVE TO ``center`` (any winding). Same
+    profile→world convention as ``build_window_items`` (profile +X → ``width_dir``, +Y → the height
+    direction ``depth_dir × width_dir``), extruded ``depth`` along ``depth_dir`` and straddling
+    ``center``.
+
+    Returns a list of ``(solid, role)`` with roles ∈ {"frame" (×4), "pane" (×1)} — same role
+    vocabulary + count as a single-pane rectangle window, so styling / verify / the tester treat it
+    uniformly. Raises ``ValueError`` if the quad is degenerate or the frame can't be inset."""
+    if len(corners) != 4:
+        raise ValueError(f"trapezoid needs 4 corners, got {len(corners)}")
+    outer = _ensure_ccw([(float(x), float(y)) for x, y in corners])
+    edge_len = [float(np.hypot(outer[(i + 1) % 4][0] - outer[i][0],
+                               outer[(i + 1) % 4][1] - outer[i][1])) for i in range(4)]
+    if min(edge_len) < 1e-6:
+        raise ValueError("degenerate trapezoid edge")
+    ft = float(min(frame_thk, 0.4 * min(edge_len)))     # keep the shortest edge non-degenerate
+    inner = _inset_convex(outer, ft)
+    if inner is None:
+        raise ValueError("trapezoid frame inset collapsed (frame too thick for the shape)")
+
+    items = []
+    for i in range(4):     # one mitred solid strip per edge (outer edge → inner edge)
+        strip = _ensure_ccw([outer[i], outer[(i + 1) % 4], inner[(i + 1) % 4], inner[i]])
+        items.append((_extrude_along(f, _poly_profile(f, strip),
+                                     center, depth_dir, width_dir, depth), "frame"))
+    items.append((_extrude_along(f, _poly_profile(f, inner),     # glazing fills the inner opening
+                                 center, depth_dir, width_dir, depth), "pane"))
+    return items
+
+
 # ── the recipe ───────────────────────────────────────────────────────────────────
 def build_window_items(f, width, height, depth, *, frame_thk, glaze_thk, bar_thk, split,
                         center=(0.0, 0.0, 0.0), depth_dir=(0.0, 0.0, 1.0),

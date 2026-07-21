@@ -27,8 +27,9 @@ marker `Description == "FormX-D2 parametric door"`.
    *same code* that authors the goldens — sized to the measured W·H·D and scaled to file units via
    `dims_in_units(scale)`. Returns role-tagged `(solid, role)` parts.
 6. **Apply styles by role** (panel→glass when the door had glass, else opaque; everything else
-   opaque), then **swap the Body shaperep only** (matched by `.id()`), preserving `FootPrint`,
-   `GlobalId`, `ObjectPlacement`, and the opening→fill→void→host chain + spatial containment.
+   opaque), then **swap the Body shaperep only** (matched by `.id()`) and **drop the stale 2D
+   `FootPrint`** (openIFC drops the Body of shared-footprint products, §6), preserving `GlobalId`,
+   `ObjectPlacement`, and the opening→fill→void→host chain + spatial containment.
 7. **Author the FormX param apparatus at the OCCURRENCE level** (never a 2nd `IfcDoorType`):
    `Pset_DoorCommon` (Overall/Rough W·H, Depth, Reference, IsExternal) + `FormX_Door_Window`
    (HandFlipped / FacingFlipped / **OpeningDirection** — a human-readable hinge-side+swing-sense
@@ -60,7 +61,7 @@ Single source of truth: **`door_types.py`** (consumed by both `generate_goldens.
 | DOOR_SINGLE_FLUSH | single-swing (flush) | 1 | — | lever | — | SINGLE_SWING_LEFT |
 | DOOR_DOUBLE | double-swing | 2+mullion | — | 2 levers | — | DOUBLE_DOOR_SINGLE_SWING |
 | DOOR_INTERIOR_DOUBLE | double-swing | 2+mullion | ✓ | 2 levers | — | DOUBLE_DOOR_SINGLE_SWING |
-| DOOR_POCKET | pocket-slide | 1 | — | pull | (slides into wall) | SLIDING_TO_LEFT |
+| DOOR_POCKET | pocket-slide | 1 (half-open leaf) | — | ladder pull | (opens the IFC-indicated way) | SLIDING_TO_LEFT |
 | DOOR_SLIDING | sliding | 1 | — | pull | head rail | SLIDING_TO_LEFT |
 | DOOR_BARN | barn (2-leaf) | 2+mullion | — | pull | track + 2 rollers | DOUBLE_DOOR_SLIDING |
 | DOOR_SINGLE_BARN | barn (1-leaf) | 1 | — | pull | track + 2 rollers | SLIDING_TO_LEFT |
@@ -72,12 +73,33 @@ Single source of truth: **`door_types.py`** (consumed by both `generate_goldens.
 | DOOR_BIFOLDING_SWING_COMBO | combo bifold+swing | 3+2 mullions | — | pull | flat panels | DOUBLE_DOOR_FOLDING |
 | DOOR_OPENING | cased opening | 0 (lining only) | — | none | — | NOTDEFINED |
 
-### Classification rules (`classify_door.py`, PDF priority order; tuned to real names)
-`OPENING` · `POCKET` · `BARN(±SINGLE)` · bi-fold (`BIFOLD_DOOR_2` / `four_fold` / generic `fold`) ·
-`SLIDING+PLY+GEM`→combo · `SINGLE+FLUSH` · `INTERIOR+DOUBLE` · `INTERIOR+SINGLE` ·
-`DOUBLE+EXTERIOR` · `SHOWER` · `SLIDE+SWING` · `SLIDING/SLIDER/BYPASS/PATIO` · bare `DOUBLE` →
-default `DOOR_SINGLE`. Glazed = type default OR name contains "glass"/"glazed". `four_fold` → the
-4-panel bifold golden (a tuning beyond the PDF, which has no four-fold rule).
+### Classification rules (`classify_door.py`, priority order; 100% on FormX's name→type library)
+Reconciled to `classification_ground_truth.csv` (572 labelled `IfcDoor` names, `classify_door`
+reproduces it **100%**, verified by `test_classification_csv.py`). Priority order:
+`OPENING` · `POCKET` · `BARN(±SINGLE)` · bi-fold (`four_fold`/4-panel→**glass** · interior|2-panel→
+**2-panel** · generic `folding`→**glass**) · `NANAWALL`/`HSW`→`SLIDING` · **`INTERIOR+DOUBLE` ·
+`INTERIOR+SINGLE` · `SINGLE+FLUSH`** · `DOUBLE+EXTERIOR` · `SHOWER` · `SLIDE+SWING` ·
+`SLIDING/SLIDER/BYPASS/PATIO` · bare `DOUBLE` → default `DOOR_SINGLE`.
+Glazed = type default OR name contains "glass"/"glazed".
+
+**CSV-driven fixes (2026-07-20):**
+- The **INTERIOR rules run before the bare `SINGLE+FLUSH` rule**, so
+  `Door-Interior-Single-Flush_Panel-Wood` → `DOOR_INTERIOR_SINGLE` (not `DOOR_SINGLE_FLUSH`) — the
+  38-row bug the library exposed. Only a bare `Single-Flush` (no "interior") is a flush slab.
+- `nanawall`/`hsw` folding-sliding glass-wall systems (no plain "sliding" keyword) → `DOOR_SLIDING`.
+- Generic `folding` (e.g. Kolbe Ultra `Folding_Door`) → `DOOR_BIFOLDING_GLASS`; interior/2-panel/
+  2-wide bifolds → `DOOR_INTERIOR_BIFOLDING_2_PANEL`; `four_fold` → `DOOR_BIFOLDING_GLASS`.
+- **Retired the `SLIDING+PLY+GEM`→combo shortcut** — the Ply_Gem triple is a sliding patio door
+  (library leaves it blank; falls through to `SLIDING`). The slide-and-swing / combo goldens stay
+  reachable only via explicit "slide"+"swing" naming.
+
+**Name gate for un-templatable overhead doors (added after the adversarial audit).** `garage`/
+`overhead`/`sectional`/`rolling` → **gate** (preserve + flag), like the trapezoid window — FormX has
+no overhead type and these are BLANK in the library; rebuilding one as a hinged swing slab would
+corrupt the export. **Audit hardenings** (out-of-distribution, corpus stays 100%): `hsw` matched only
+as a model number (`hsw60`, not a bare 3-char substring — `nanawall` remains the primary NanaWall
+signal); dropped the unreliable `patio`→sliding trigger (a French/hinged patio door is a swing double,
+and real sliding-patio families already carry `sliding`).
 
 **Substring-collision guards** (the bare-keyword rules are footgun-prone on arbitrary Revit names):
 - **`opening`** maps to `DOOR_OPENING` only when no leaf-implying word is present (swing/flush/
@@ -107,12 +129,13 @@ by the caller (axis-aligned for the golden, measured axes for an instance).
 - **Per-type modes** select the leaf construction via recipe knobs (each emits a FIXED solid count;
   dims clamp, never drop, so `_expected_item_count` is a clean function of the knobs):
   `pocket` · `shower` · `barn` · `casing` · `combo` · `panelled` (rail-and-stile) ·
-  `leaf_frame` (+`muntins` for French) · `sliding` · default (N panes + mullions). Post-steps add
-  `bifold` fold-hardware, `astragal`, `hinges`, and `handles`.
+  `leaf_frame` (+`muntins`, currently unused — see below) · `sliding` · default (N panes + mullions).
+  Post-steps add `bifold` fold-hardware, `astragal`, `hinges`, and `handles`.
 - **Reusable sub-assemblies (helpers):** `_border_bars` (3- or 4-sided bar border, `sill=` toggle),
   `_panelled_leaf` (2 stiles + 3 rails + 2 recessed panels — recess = a thinner centred panel solid,
-  no boolean/hollow), `_muntin_grid` (lock rail + applied divided-lite bars), `_hinge_stack`
-  (n butt-hinge knuckles, one-face proud), `_build_handles` (knob / pull).
+  no boolean/hollow), `_muntin_grid` (lock rail + applied divided-lite bars — helper retained but **no
+  current FormX type sets `muntins`**; the interior-double grille was removed 2026-07-21 per review),
+  `_hinge_stack` (n butt-hinge knuckles, one-face proud), `_build_handles` (knob / pull).
 - **Scale-correctness:** every linear dimension comes from a `dims` dict **in file units** —
   `dims_in_units(unit_scale)` converts the canonical mm `CANON` table to the file's units. NO
   hard-coded mm in the build path; positional **ratios are inlined literals** (dimensionless) so they
@@ -136,11 +159,17 @@ Each type now carries realistic, previously-omitted components (all solid axis-a
   them for a cleaner leaf).
 - **`DOOR_SINGLE_FLUSH`** — intentionally plain flush slab, but now hung-looking: 3 hinges + knob.
 - **`DOOR_DOUBLE`** — two panelled leaves + an **astragal** over the meeting joint + 3 hinges/leaf + 2 knobs.
-- **`DOOR_INTERIOR_DOUBLE`** — two **French** glazed leaves with a **divided-lite muntin grid**
-  (mid-height lock rail + 1 vertical + 2 horizontal applied bars over a single transparent lite) +
-  3 hinges/leaf + 2 knobs.
-- **`DOOR_POCKET`** — opening half (3-sided lining) + leaf retracted into the pocket half + a
-  single-face (inward) pull. *(Still flagged: a real pocket pull is recessed.)*
+- **`DOOR_INTERIOR_DOUBLE`** — two **clear-glass** French leaves: each a 4-bar stile/rail frame around
+  a single clear glass lite (NO divided-lite grille or lock rail — removed 2026-07-21 per FormX review)
+  + 3 hinges/leaf + 2 knobs.
+- **`DOOR_POCKET`** — **the sliding leaf shown HALF-OPEN + a ladder pull** (2026-07-21): a half-width
+  slab CENTRED (cx=0) so it covers half the doorway and recedes into the wall pocket on the other
+  half, plus a long vertical bar pull on 2 standoffs on the leaf's **leading edge**. **No lining /
+  no sill** (visual tool — nothing may protrude from the wall). `handle_side` (the "side that opens
+  and closes") = the side the **source leaf mass** sits on (its vertex mass along the width axis);
+  the converter derives it per instance (`OperationType` is usually `NOTDEFINED`). `verify()` checks
+  the leaf doesn't protrude past the original footprint (not full-bbox equality, since the leaf fills
+  only the opening it slides across). 4 solids.
 - **`DOOR_SLIDING`** — two framed-glass sashes overlapping at the centre on two depth tracks (mirrors
   the real San Juan Cypress door). ✅ verified in Gaudi.
 - **`DOOR_BARN` / `DOOR_SINGLE_BARN`** — ledged plank leaf/leaves (slab + 3 horizontal battens, NO
@@ -182,8 +211,8 @@ Glass`→DOOR_INTERIOR_DOUBLE glazed (×2); `…Pocket_door…`→DOOR_POCKET (�
   `Pset_DoorCommon` + `FormX_Door_Window` + `IfcDoorType` (correct OperationType) + per-panel props,
   0 unstyled items.
 - Converter: **all 11 doors rebuilt** across the 4 ADUs (2 / 1 / 3 / 5), `verify()` ALL CHECKS
-  PASSED, **0 new validate errors**, 0.0 mm face-bbox drift, GlobalIds/placements/FootPrint
-  preserved, idempotent.
+  PASSED, **0 new validate errors**, 0.0 mm face-bbox drift, GlobalIds/placements preserved
+  (stale FootPrint dropped — openIFC fix, §6), idempotent.
 - Tester: **4/4 fixtures, 276 checks, teeth verified** — no baked original was already manipulable;
   rebuilt counts AND the FormX-type multiset match the pinned baseline (forcing every door to one
   type, which previously slipped through, now FAILS layer G).

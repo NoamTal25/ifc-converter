@@ -19,27 +19,37 @@ FormX's window taxonomy is the PDF *"IFC Standardizer: Template Gallery categori
 | `SINGLE_PANEL_WINDOW` | lining + 1 pane | FIXED · CASEMENT · AWNING · SLIDER · DOUBLE_HUNG |
 | `DOUBLE_HORIZONTAL_WINDOW` | lining + vertical mullion + L/R panes | per-panel |
 | `DOUBLE_VERTICAL_WINDOW` | lining + horizontal transom + T/B panes | per-panel |
-| `TRAPEZOID_WINDOW` | — (gated; no parametric template yet) | — |
+| `TRAPEZOID_WINDOW` | 4 mitred solid frame strips + inset pane (convex quad) | FIXED |
 
-Grounding scan of the 4 real ADUs drove these decisions:
-- **No opening hosts >1 window** → the PDF's "merge two adjacent windows into a DOUBLE" never
-  occurs. The DOUBLE windows are *single* `IfcWindow`s named `…-Double`. Adjacency-merge deferred.
-- **DOUBLE_HUNG** is a `SINGLE_PANEL_WINDOW` panel subtype (two stacked sashes), authored with a
-  horizontal transom — *not* a compound window.
-- Edge cases & dispositions: trapezoid → gate; skylight → gate (not a FormX type); `GeometricSet` /
-  bodiless → gate; name with no operation keyword → default **FIXED**.
+Grounding: the classifier is reconciled to **FormX's real name→type library**
+(`classification_ground_truth.csv`, 853 labelled `IfcWindow` names → window_type + panel_type;
+`classify_window.py` reproduces it **100%**, verified by `test_classification_csv.py`). What the
+library establishes:
+- **Only `SINGLE_PANEL_WINDOW` and `TRAPEZOID_WINDOW` are produced by name.** No Revit family name
+  maps to `DOUBLE_HORIZONTAL`/`DOUBLE_VERTICAL` — even `Window-Casement-Double`/`Window-Sliding-Double`
+  are single-panel windows carrying an *operation* panel. The compound doubles are produced only by a
+  future adjacency-merge pass (deferred; no opening hosts >1 window in the ADUs). Their goldens remain.
+- **Skylights ARE FormX windows** (not gated): `Skylight-Flat` → SINGLE/FIXED, `Skylight-Top-Hung` →
+  SINGLE/AWNING. Rebuilt in the element's own measured local frame, so a roof-plane skylight lands
+  correctly oriented.
+- **DOUBLE_HUNG** is a `SINGLE_PANEL_WINDOW` panel subtype (two stacked sashes, horizontal transom).
+- **Trapezoid** (`TRAPEZOID_WINDOW`) is **built** (2026-07-20) — the first non-rectangular golden;
+  the converter recovers the instance's 4-corner silhouette and applies the shared trapezoid recipe.
 
 ## Step 1 — Classify (`classify_window.py`)
 
 Pure, geometry-free. Reads the family/type **Name**. Ordered keyword rules (first match wins):
 
-1. `trapezoid` → **gate** (non-rectangular)
-2. `skylight` → **gate** (not a FormX type)
+1. `trapezoid` → `TRAPEZOID_WINDOW` (FIXED), `shape='trapezoid'` → built from the measured 4-corner
+   silhouette (converter gates only if the silhouette isn't a clean convex quad)
+2. `skylight` → `SINGLE_PANEL_WINDOW` + (`flat`/`fixed` → FIXED, else AWNING). *Before* the `hung`
+   rule, so `Skylight-Top-Hung` is an awning single, not a double-hung.
 3. `hung` → `SINGLE_PANEL_WINDOW` + `DOUBLE_HUNG` (golden `SINGLE-DOUBLEHUNG`, split H)
-4. `double` (not `single`) → `DOUBLE_HORIZONTAL_WINDOW` (split V); both leaves = operation keyword
-   found alongside (casement/slider/…), default FIXED. `vertical`/`stacked` ⇒ `DOUBLE_VERTICAL`.
-5. `casement`/`awning`/`slider|sliding`/`fixed` → `SINGLE_PANEL_WINDOW` + that panel
-6. no keyword → `SINGLE_PANEL_WINDOW` + **FIXED**
+4. `casement`/`awning`/`slider|sliding`/`fixed` → `SINGLE_PANEL_WINDOW` + that panel
+5. no keyword → `SINGLE_PANEL_WINDOW` + **FIXED**
+
+(No `double`→compound branch: per the library, `…-Double` names are single-panel windows — rule 4
+picks their operation panel.)
 
 Returns a recipe: `{gate, reason, formx_type, predef, split, part_type, golden, panels, pset_panel, name}`.
 
@@ -51,6 +61,11 @@ Returns a recipe: `{gate, reason, formx_type, predef, split, part_type, golden, 
   the other = **width**. This orients a mullion/transom correctly under any rotation.
 - **Gates (geometric):** fill-ratio < 0.95 (convex-hull silhouette ÷ bounding rect ⇒ non-rect),
   no `Body` representation, or unreadable geometry (`GeometricSet`) → preserve original, flag.
+  **Trapezoids skip the fill-ratio gate** (they're deliberately non-rect); instead `_trapezoid_corners`
+  recovers the silhouette (convex hull → drop near-collinear vertices) and gates only if it isn't a
+  clean convex quad. Corners are projected onto the **same `depth_dir × width_dir` basis** the builder
+  authors in — a raw-axis projection would silently Y-mirror the slope (a trapezoid is asymmetric under
+  Y-flip, and the bbox-drift check can't see it).
 
 ## Step 3 — Author geometry (`golden_geometry.py`, the SHARED recipe)
 
@@ -59,6 +74,11 @@ in-place geometry, so a converted window is provably identical to its golden, sc
 - `split=None` → 4-bar lining + 1 centred pane
 - `split='V'` → 4-bar lining + centred vertical mullion + L/R panes (DOUBLE_HORIZONTAL)
 - `split='H'` → 4-bar lining + centred horizontal transom + T/B panes (DOUBLE_VERTICAL / double-hung)
+- `shape='trapezoid'` (`build_trapezoid_items`) → a general **convex quad**: 4 mitred **solid**
+  `IfcArbitraryClosedProfileDef` frame strips (one per edge, tiling the border between the outer quad
+  and an inward-offset inner quad) + 1 inset solid pane. All SOLID profiles (no hollow → flush, the §6
+  lesson). The golden `TRAPEZOID.ifc` is a canonical right-trapezoid (horizontal sill, tall left jamb,
+  short right jamb, sloped head); a converted instance uses its own measured 4 corners.
 
 Lining = **4 solid `IfcRectangleProfileDef` bars** (head + sill full-width, two jambs spanning the
 inner height) of width `frame_thk` — **NOT** an `IfcRectangleHollowProfileDef`. Gaudi mis-renders the
@@ -82,8 +102,9 @@ instance still yields a valid frame + inset pane.
     `PanelType` (or `PanelTypeLeft/Right` · `Top/Bottom`), `SplitWidth`/`SplitHeight`,
     `HandFlipped`, `FacingFlipped` (default False until a source signal exists).
 - **Swap the Body only** — replace the `Body` `IfcShapeRepresentation` in place, matched by
-  `.id()` (ifcopenshell returns fresh wrappers — `is` never matches, §6), preserving `FootPrint`,
-  `GlobalId`, `ObjectPlacement`, and the opening→fill→void→host chain + spatial containment.
+  `.id()` (ifcopenshell returns fresh wrappers — `is` never matches, §6), dropping the stale 2D
+  `FootPrint` (openIFC drops the Body of shared-footprint products, §6) while preserving `GlobalId`,
+  `ObjectPlacement`, and the opening→fill→void→host chain + spatial containment.
   Old per-window rep is cleaned up (de-referenced from any presentation layer first; the shared
   `IfcRepresentationMap` is never touched).
 - Canonical `Name` = the FormX type (+ trailing Revit id); `PredefinedType`/`PartitioningType`
@@ -113,26 +134,32 @@ baselines.
 | File | Role |
 |---|---|
 | `generate_goldens.py` → `golden_templates/*.ifc` | Authors the 7 reviewable golden templates |
-| `golden_geometry.py` | **Shared** parametric recipe (goldens + converter) |
+| `golden_geometry.py` | **Shared** parametric recipe (goldens + converter): `build_window_items` (orthogonal) + `build_trapezoid_items` (convex quad) |
 | `classify_window.py` | Name → recipe |
 | `schema_adapter.py` | Per-schema quirks |
 | `IFC_window_converter_V2.py` | Main converter (`-WIN2`) + `verify()` |
 | `test_window_converter_v2.py` | Automated manipulability tester |
+| `classification_ground_truth.csv` + `test_classification_csv.py` | FormX's real name→type library + 100% regression harness |
 
 ## Results (all 4 real ADUs)
 
 | Fixture | Schema | Windows | Rebuilt | Gated/Skipped |
 |---|---|---|---|---|
-| LEXFORD_OFFICE-C1 | IFC2X3 | 7 | 6 | 1 trapezoid |
-| SAN_JUAN_CYPRESS…-W1-L1 | IFC4X3 | 6 | 5 | 1 skylight |
+| LEXFORD_OFFICE-C1 | IFC2X3 | 7 | 7 | 0 (trapezoid now built via TRAPEZOID.ifc) |
+| SAN_JUAN_CYPRESS…-W1-L1 | IFC4X3 | 6 | 6 | 0 (skylight now rebuilds → awning single) |
 | Sunflower_A | IFC2X3 | 5 | 4 | 1 bodiless "Square Opening" |
-| Turnberry…-C1 | IFC4 | 8 | 8 (6 single + 2 double-H) | 0 |
+| Turnberry…-C1 | IFC4 | 8 | 8 (all single-panel; 2 named "…-Double") | 0 |
 
-`verify()` ALL CHECKS PASSED on all 4 · 0 new validate errors · tester 4/4 (394 checks), teeth verified.
+`verify()` ALL CHECKS PASSED on all 4 · 0 new validate errors · tester 4/4 teeth verified ·
+CSV harness 100% (853 names).
 
 ## Open / deferred
 
-- Adjacency-merge of two single windows into one DOUBLE (no fixture needs it; flag if seen).
+- Adjacency-merge of two single windows into one compound DOUBLE (the only path to the DOUBLE_*
+  types now; no fixture needs it; flag if seen).
+- **Trapezoid golden — DONE (2026-07-20).** `TRAPEZOID.ifc` + `build_trapezoid_items`; LEXFORD's rake
+  trapezoid rebuilds (0.0 mm drift, round-trip corners 0.00000). Remaining: Gaudi review of the first
+  arbitrary-profile golden; only handles a convex QUAD (a 3-corner triangle or >4-corner shape gates).
+- Skylight golden refinement (currently the single-panel template in the skylight's own frame).
 - `HandFlipped`/`FacingFlipped` derivation from a real source signal (default False today).
-- Skylight + trapezoid parametric templates (add goldens + un-gate when FormX defines them).
 - Per-schema instantiation may want divergent procedures (`schema_adapter` is the locus).

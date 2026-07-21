@@ -468,29 +468,33 @@ def build_door_items(f, width, height, depth, *, recipe, dims,
     stile_thk = None
     leaf_depth = panel_th          # through-wall depth of a leaf (for hinge sizing); set per branch
     if n > 0 and pocket:
-        # Opening = LEFT half; in-wall pocket = RIGHT half. 3-SIDED lining (head + 2 jambs, NO sill).
-        opening_w = width / 2.0
-        open_cx   = -width / 2.0 + opening_w / 2.0
-        of_thk    = _clamp(d["frame_thk"], 0.0, 0.2 * min(opening_w, height))
-        items += _border_bars(f, opening_w, height, of_thk,
-                              center, depth_dir, width_dir, depth, cx=open_cx, sill=False)
-        # Leaf RETRACTED into the pocket half: fills the right half, runs to the floor (no sill),
-        # reaches the full measured width like the real baked door (no short edge → no drift).
-        # Leading (left) edge at the bbox centre.
-        leaf_w  = opening_w
-        leaf_h  = height - of_thk                       # head inset only; bottom to the floor
-        leaf_cx = width / 4.0                           # centre of the right (pocket) half
-        items.append((_extrude_along(f, _rect(f, leaf_w, leaf_h, cx=leaf_cx, cy=-of_thk / 2.0),
+        # VISUAL TOOL: the sliding leaf shown HALF-OPEN + a ladder pull — NO lining, NO sill (nothing
+        # may protrude from the wall). The measured bbox spans the doorway half + the in-wall pocket
+        # half, so the leaf is half-width. HALF-OPEN ⇒ the leaf is CENTRED (cx=0): it covers half the
+        # doorway and recedes into the wall pocket on the other half. `handle_side` (+1 / -1) = the
+        # leaf's LEADING (doorway-exposed) edge — the "side that opens and closes" — which is the side
+        # the source leaf is modelled on (its vertex mass). The converter derives it; golden default +1.
+        handle_side = 1.0 if float(recipe.get("handle_side", 1.0)) >= 0 else -1.0
+        leaf_w = width / 2.0
+        items.append((_extrude_along(f, _rect(f, leaf_w, height, cx=0.0, cy=0.0),
                                      center, depth_dir, width_dir, panel_th), "panel"))
-        # Pull at the leaf's LEADING (left) edge — flush against the interior of the frame opening —
-        # projecting from ONE face only (the interior, facing inward), NOT proud of both faces.
-        pt     = min(d["pull_thk"], 0.5 * leaf_w)
-        px     = leaf_cx - leaf_w / 2.0 + pt / 2.0      # hug the leading edge (toward the opening)
-        proj   = 2.0 * d["hw_proud"]                    # stand-off from the interior face
-        pull_c = tuple(np.asarray(center, float)
-                       + np.asarray(depth_dir, float) * (panel_th / 2.0 + proj / 2.0))
-        items.append((_extrude_along(f, _rect(f, pt, d["pull_len"], cx=px, cy=0.0),
-                                     pull_c, depth_dir, width_dir, proj), "handle"))
+        # Ladder / bar PULL — a long vertical bar held off the FRONT face on 2 standoffs, on the leaf's
+        # leading edge (matches the reference screenshot). FIXED 3 solids.
+        bar_w  = _clamp(d["pull_thk"], 0.0, 0.15 * leaf_w)
+        bar_h  = _clamp(0.55 * height, 0.0, 0.9 * height)
+        bar_dp = d["pull_thk"]
+        so_dp  = 2.0 * d["hw_proud"]                                  # standoff gap (bar off the face)
+        px     = handle_side * (leaf_w / 2.0 - d["edge_inset"] - bar_w / 2.0)
+        front  = np.asarray(center, float) + np.asarray(depth_dir, float) * (panel_th / 2.0)
+        so_h   = _clamp(0.12 * bar_h, 0.0, 0.3 * bar_h)
+        so_c   = tuple(front + np.asarray(depth_dir, float) * (so_dp / 2.0))
+        for sfr in (0.5, -0.5):                                       # 2 standoff pads near the ends
+            items.append((_extrude_along(f, _rect(f, 0.6 * bar_w, so_h,
+                                         cx=px, cy=sfr * (bar_h / 2.0 - so_h / 2.0)),
+                                         so_c, depth_dir, width_dir, so_dp), "standoff"))
+        bar_c  = tuple(front + np.asarray(depth_dir, float) * (so_dp + bar_dp / 2.0))
+        items.append((_extrude_along(f, _rect(f, bar_w, bar_h, cx=px, cy=0.0),
+                                     bar_c, depth_dir, width_dir, bar_dp), "handle"))
     elif n > 0 and sliding:
         # Two equal sashes overlapping at the centre on two depth tracks.
         overlap_w = d["sash_overlap"] * inner_w

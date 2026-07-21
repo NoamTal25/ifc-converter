@@ -4,13 +4,22 @@ classify_window.py — map a baked IfcWindow to a FormX window type + build reci
 Pure and geometry-free: it reads only the family/type **Name** (Revit names look like
 ``Window-Casement-Double:60" x 60":1624599``). The converter applies the *geometric* gates
 (fill-ratio < 0.95, unreadable / GeometricSet geometry) separately; here we only handle the
-name-driven gates (trapezoid-by-name, skylight) and the type/panel mapping.
+name-driven type/panel mapping.
 
-FormX window taxonomy (PDF "IFC Standardizer: Template Gallery categorizing"):
+FormX window taxonomy (PDF "IFC Standardizer: Template Gallery categorizing"), reconciled against
+FormX's real name→type library (``classification_ground_truth.csv``, 853 labelled IfcWindow names):
   SINGLE_PANEL_WINDOW × {FIXED, CASEMENT, AWNING, SLIDER, DOUBLE_HUNG}
-  DOUBLE_HORIZONTAL_WINDOW   (two panels side-by-side, vertical mullion)
-  DOUBLE_VERTICAL_WINDOW     (two panels stacked, horizontal transom)
-  TRAPEZOID_WINDOW           (gated — no parametric template yet)
+  TRAPEZOID_WINDOW           (classified by name; parametric golden not built yet → gated)
+  DOUBLE_HORIZONTAL_WINDOW / DOUBLE_VERTICAL_WINDOW  (goldens exist but NO Revit family name maps to
+                             them in the library — even '…-Double' units are single-panel windows
+                             with an operation type; the compound doubles are produced only by a
+                             future adjacency-merge pass, never by name → not emitted here.)
+
+Two CSV-driven changes vs the first pass:
+  * SKYLIGHTS are FormX windows, not gated: 'Skylight-Flat' → SINGLE_PANEL_WINDOW/FIXED,
+    'Skylight-Top-Hung' → SINGLE_PANEL_WINDOW/AWNING (checked before the 'hung' rule).
+  * '…-Double' (Window-Casement-Double, Window-Sliding-Double, Window-Double-Hung-Double) →
+    SINGLE_PANEL_WINDOW with the operation panel, NOT a compound DOUBLE_* type.
 
 Returns a recipe dict consumed by the converter:
   { gate, reason, formx_type, predef, split, part_type, golden,
@@ -32,6 +41,7 @@ _OP_KEYWORD = [
     ("awning",   "WINDOW_PANEL_AWNING"),
     ("slider",   "WINDOW_PANEL_SLIDER"),
     ("sliding",  "WINDOW_PANEL_SLIDER"),
+    ("glid",     "WINDOW_PANEL_SLIDER"),   # Andersen 'Gliding'/'Glider' product line = horizontal slider
     ("fixed",    "WINDOW_PANEL_FIXED"),
 ]
 
@@ -62,21 +72,50 @@ def _named(formx_type, win):
     return f"{formx_type}:{eid}" if eid else formx_type
 
 
+_SINGLE_GOLDEN = {
+    "WINDOW_PANEL_FIXED":    "SINGLE-FIXED.ifc",
+    "WINDOW_PANEL_CASEMENT": "SINGLE-CASEMENT.ifc",
+    "WINDOW_PANEL_AWNING":   "SINGLE-AWNING.ifc",
+    "WINDOW_PANEL_SLIDER":   "SINGLE-SLIDER.ifc",
+}
+
+
+def _single(win, panel, reason):
+    """One SINGLE_PANEL_WINDOW recipe with the given operation panel."""
+    return dict(gate=False, reason=reason,
+                formx_type="SINGLE_PANEL_WINDOW", predef="WINDOW",
+                split=None, part_type="SINGLE_PANEL", golden=_SINGLE_GOLDEN[panel],
+                panels=[("MIDDLE", PANEL_OP[panel])],
+                pset_panel={"PanelType": panel},
+                name=_named("SINGLE_PANEL_WINDOW", win))
+
+
 def classify(win, wt=None):
     """Return the build recipe for one window (see module docstring)."""
     blob = _name_blob(win, wt)
 
-    # 1) name-driven gates ----------------------------------------------------------
+    # 1) trapezoid — a fixed direct-glaze rake unit (TRAPEZOID_WINDOW). Built from the instance's
+    #    MEASURED 4-corner silhouette via the shared trapezoid recipe (golden TRAPEZOID.ifc). The
+    #    converter still gates it geometrically if the silhouette isn't a clean convex quad.
     if "trapezoid" in blob:
-        return dict(gate=True, reason="trapezoid (no parametric template yet)")
-    if "skylight" in blob:
-        return dict(gate=True, reason="skylight (not a FormX window type)")
+        return dict(gate=False, reason="trapezoid (fixed rake unit)",
+                    formx_type="TRAPEZOID_WINDOW", predef="WINDOW",
+                    split=None, part_type="SINGLE_PANEL", shape="trapezoid",
+                    golden="TRAPEZOID.ifc",
+                    panels=[("MIDDLE", PANEL_OP["WINDOW_PANEL_FIXED"])],
+                    pset_panel={"PanelType": "WINDOW_PANEL_FIXED"},
+                    name=_named("TRAPEZOID_WINDOW", win))
 
-    # 2) any "…hung…" → SINGLE_PANEL_WINDOW with a DOUBLE_HUNG panel (two stacked sashes).
-    #    FormX has only one hung panel type (DOUBLE_HUNG), so single/double-hung both map here.
-    #    Checked before the generic 'double' rule so a double-hung isn't read as a 2-leaf window.
+    # 2) skylight — a FormX window (NOT gated): flat → FIXED, top-hung → AWNING. Checked BEFORE the
+    #    'hung' rule so 'Skylight-Top-Hung' becomes an awning single, not a double-hung.
+    if "skylight" in blob:
+        panel = "WINDOW_PANEL_FIXED" if ("flat" in blob or "fixed" in blob) else "WINDOW_PANEL_AWNING"
+        return _single(win, panel, reason=f"skylight ({panel})")
+
+    # 3) any "…hung…" → SINGLE_PANEL_WINDOW with a DOUBLE_HUNG panel (two stacked sashes). FormX has
+    #    one hung panel type (DOUBLE_HUNG), so single/double/double-double-hung all map here.
     if "hung" in blob:
-        return dict(gate=False, reason="double-hung (single panel, stacked sashes)",
+        return dict(gate=False, reason="hung (single panel, stacked sashes)",
                     formx_type="SINGLE_PANEL_WINDOW", predef="WINDOW",
                     split="H", part_type="DOUBLE_PANEL_HORIZONTAL",
                     golden="SINGLE-DOUBLEHUNG.ifc",
@@ -85,37 +124,9 @@ def classify(win, wt=None):
                     pset_panel={"PanelType": "WINDOW_PANEL_DOUBLE_HUNG"},
                     name=_named("SINGLE_PANEL_WINDOW", win))
 
-    # 3) compound DOUBLE windows (single IfcWindow named '…-Double') -----------------
-    if "double" in blob and "single" not in blob:
-        panel = _panel_from_keyword(blob)
-        op = PANEL_OP[panel]
-        if "vertical" in blob or "stacked" in blob:        # stacked: horizontal transom
-            return dict(gate=False, reason=f"double-vertical ({panel})",
-                        formx_type="DOUBLE_VERTICAL_WINDOW", predef="WINDOW",
-                        split="H", part_type="DOUBLE_PANEL_HORIZONTAL",
-                        golden="DOUBLE-VERTICAL.ifc",
-                        panels=[("TOP", op), ("BOTTOM", op)],
-                        pset_panel={"PanelTypeTop": panel, "PanelTypeBottom": panel},
-                        name=_named("DOUBLE_VERTICAL_WINDOW", win))
-        return dict(gate=False, reason=f"double-horizontal ({panel})",   # side-by-side: vertical mullion
-                    formx_type="DOUBLE_HORIZONTAL_WINDOW", predef="WINDOW",
-                    split="V", part_type="DOUBLE_PANEL_VERTICAL",
-                    golden="DOUBLE-HORIZONTAL.ifc",
-                    panels=[("LEFT", op), ("RIGHT", op)],
-                    pset_panel={"PanelTypeLeft": panel, "PanelTypeRight": panel},
-                    name=_named("DOUBLE_HORIZONTAL_WINDOW", win))
-
-    # 4) single panel — operation from keyword, else FIXED ---------------------------
-    panel = _panel_from_keyword(blob)
-    golden = {
-        "WINDOW_PANEL_FIXED":    "SINGLE-FIXED.ifc",
-        "WINDOW_PANEL_CASEMENT": "SINGLE-CASEMENT.ifc",
-        "WINDOW_PANEL_AWNING":   "SINGLE-AWNING.ifc",
-        "WINDOW_PANEL_SLIDER":   "SINGLE-SLIDER.ifc",
-    }[panel]
-    return dict(gate=False, reason=f"single ({panel})",
-                formx_type="SINGLE_PANEL_WINDOW", predef="WINDOW",
-                split=None, part_type="SINGLE_PANEL", golden=golden,
-                panels=[("MIDDLE", PANEL_OP[panel])],
-                pset_panel={"PanelType": panel},
-                name=_named("SINGLE_PANEL_WINDOW", win))
+    # 4) everything else → SINGLE_PANEL_WINDOW, operation panel from keyword (default FIXED).
+    #    NOTE: no branch to DOUBLE_HORIZONTAL/DOUBLE_VERTICAL — per FormX's name→type library no
+    #    family name maps to them; '…-Double' units are single-panel windows carrying an operation
+    #    (Window-Casement-Double → CASEMENT single, Window-Sliding-Double → SLIDER single). The
+    #    compound doubles are produced only by a future adjacency-merge pass (deferred).
+    return _single(win, _panel_from_keyword(blob), reason=f"single ({_panel_from_keyword(blob)})")

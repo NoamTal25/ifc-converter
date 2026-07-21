@@ -24,7 +24,9 @@ Mirrors the proven window converter v2 module-for-module:
 Preserved verbatim from the window converter: edit-a-copy, measure-the-element's-own-bbox, preserve
 GlobalId/ObjectPlacement + the opening→fill→void→host chain + spatial containment, carry surface
 styles forward, gate non-rectangular / unreadable doors, built-in verify(). The **Body**
-representation is swapped in place (matched by ``.id()`` — §6 gotcha); **FootPrint is preserved**.
+representation is swapped in place (matched by ``.id()`` — §6 gotcha); the stale 2D **FootPrint is
+dropped** so rebuilt doors are Body-only (a shared mapped FootPrint makes openIFC drop the Body —
+see ``_drop_footprint``).
 
 Door-specific deltas:
   * FOLDING-DEPTH CLAMP — bi-fold / folding-combo doors export partly folded, so their measured
@@ -266,6 +268,32 @@ def _swap_body(model, door, new_items, ctx):
         prod.Representations = tuple(prod.Representations) + (new_body,)
 
 
+def _drop_footprint(model, door):
+    """Remove the door's FootPrint representation after the Body rebuild.
+
+    The FootPrint is a stale 2D plan projection of the ORIGINAL baked shape (we rebuild only the
+    Body and never regenerate the footprint). Revit exports it as an ``IfcMappedItem``, and when
+    two same-family doors SHARE one footprint mapped representation the openIFC web viewer drops
+    their occurrence Body entirely — only the flat plan lines render (the same failure diagnosed on
+    the window converter's Turnberry awning pair; latent here on the KIOWA door pair). Dropping it
+    makes every rebuilt door Body-only. Removes only the per-occurrence shaperep + its per-occurrence
+    mapped item; never the shared IfcRepresentationMap (kept by the IfcDoorType)."""
+    prod = door.Representation
+    if not prod:
+        return
+    keep, foot = [], []
+    for r in (prod.Representations or []):
+        (foot if r.RepresentationIdentifier == "FootPrint" else keep).append(r)
+    if not foot or not any(r.RepresentationIdentifier == "Body" for r in keep):
+        return                                    # never leave a door with no Body
+    for r in foot:
+        for it in list(r.Items or []):
+            if len(model.get_inverse(it)) <= 1:   # per-occurrence mapped item; keep shared RepMap
+                model.remove(it)
+        model.remove(r)
+    prod.Representations = tuple(keep)
+
+
 def _ctx_for_body(door):
     body = _body_shaperep(door)
     if body is not None:
@@ -313,12 +341,23 @@ def reauthor_door(model, door, scale, recipe, owner):
     profile_y = np.cross(np.array(depth_dir, float), np.array(width_dir, float))
     up_sign = 1.0 if float((M[:3, :3] @ profile_y)[2]) >= 0 else -1.0
 
+    # Pocket doors: put the pull on the leaf's LEADING (doorway-exposed) edge — the "side that opens
+    # and closes". That is the side the real door leaf is modelled on (its vertex mass along the width
+    # axis is the bulk of the geometry). [User review: the opposite edge reads as wrong.] OperationType
+    # is usually NOTDEFINED, so this geometric signal is what we have.
+    geom_knobs = recipe["recipe"]
+    if geom_knobs.get("pocket"):
+        wrel = verts[:, wi] - float(center[wi])
+        handle_side = 1.0 if int((wrel > 0).sum()) >= int((wrel < 0).sum()) else -1.0
+        geom_knobs = {**geom_knobs, "handle_side": handle_side}
+
     items = gg.build_door_items(
-        model, width, height, depth, recipe=recipe["recipe"], dims=dims,
+        model, width, height, depth, recipe=geom_knobs, dims=dims,
         center=tuple(center), depth_dir=depth_dir, width_dir=width_dir, up_sign=up_sign)
 
     _apply_styles(model, items, glass, opaque)
     _swap_body(model, door, items, _ctx_for_body(door))
+    _drop_footprint(model, door)                    # Body-only (see _drop_footprint: openIFC fix)
 
     _author_formx_apparatus(model, door, recipe, owner, dims, width, height, depth, opening_dir)
 
@@ -539,7 +578,15 @@ def verify(src_path, out_path):
             continue
         size = (b[1] - b[0])
         face = np.argsort(size)[1:]          # two largest-extent world axes
-        drift = float(max(np.abs(np.r_[(mn_a - b[0])[face], (mx_a - b[1])[face]])))
+        if (d.Name or "").startswith("DOOR_POCKET"):
+            # A pocket door is authored as JUST the retracted leaf (no lining) → it deliberately fills
+            # only part of the opening, so full-bbox equality doesn't apply. Instead assert the leaf
+            # does not PROTRUDE beyond the original footprint (the whole point of the change: nothing
+            # sticks out of the wall). Protrusion past the original bbox on the face plane ≈ 0.
+            out = np.r_[(b[0] - mn_a)[face], (mx_a - b[1])[face]]   # >0 ⇒ sticking out past original
+            drift = float(max(0.0, out.max()))
+        else:
+            drift = float(max(np.abs(np.r_[(mn_a - b[0])[face], (mx_a - b[1])[face]])))
         max_drift = max(max_drift, drift); checked += 1
     good = max_drift <= BBOX_TOL_M; ok &= good
     print(f"  rebuilt door face-bbox drift (n={checked}): max {max_drift * 1000:.1f} mm  "

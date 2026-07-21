@@ -1,11 +1,12 @@
 """
-Generate 7 FormX golden-template window IFCs — one per FormX window type defined in
+Generate 8 FormX golden-template window IFCs — one per FormX window type defined in
 the IFC Standardizer Template Gallery spec.
 
 FormX window types (from PDF):
   SINGLE_PANEL_WINDOW × 5 panel subtypes: FIXED, CASEMENT, AWNING, SLIDER, DOUBLE_HUNG
   DOUBLE_HORIZONTAL_WINDOW — two panels side-by-side (vertical mullion)
   DOUBLE_VERTICAL_WINDOW   — two panels stacked (horizontal transom)
+  TRAPEZOID_WINDOW         — non-rectangular fixed rake unit (4 mitred frame strips + inset pane)
 
 Each golden carries:
   - OverallWidth / OverallHeight (nominal defaults — injected per-instance during conversion)
@@ -130,23 +131,32 @@ def _psv(f, name, val, typ):
 # ---------------------------------------------------------------------------
 # Geometry builder
 # ---------------------------------------------------------------------------
-def _build_geometry(f, body, W, H, split):
-    """Author the window body via the SHARED recipe (golden_geometry.build_window_items),
-    so the goldens and the converter are guaranteed to produce identical geometry.
+def _build_geometry(f, body, W, H, split, shape=None, h_right=None):
+    """Author the window body via the SHARED recipe (golden_geometry), so the goldens and the
+    converter produce identical geometry.
 
     Axis-aligned for the standalone golden: depth along +Z (the frame spans 0..LINING_DEPTH),
-    width along +X, height along +Y. split: None → single pane · 'V' → vertical mullion ·
-    'H' → horizontal transom."""
-    items = gg.build_window_items(
-        f, W, H, LINING_DEPTH,
-        frame_thk=LINING_THK, glaze_thk=GLAZE_THK, bar_thk=BAR_THK, split=split,
-        center=(0.0, 0.0, LINING_DEPTH / 2.0), depth_dir=(0, 0, 1), width_dir=(1, 0, 0))
-    shape = f.create_entity("IfcShapeRepresentation",
-                            ContextOfItems=body,
-                            RepresentationIdentifier="Body",
-                            RepresentationType="SweptSolid",
-                            Items=[solid for solid, _role in items])
-    return f.create_entity("IfcProductDefinitionShape", Representations=[shape])
+    width along +X, height along +Y. ``split``: None → single pane · 'V' → vertical mullion ·
+    'H' → horizontal transom. ``shape='trapezoid'`` → a right-trapezoid (canonical rake window):
+    horizontal sill full width ``W``, tall left jamb ``H``, short right jamb ``h_right``, sloped head."""
+    if shape == "trapezoid":
+        hr = h_right if h_right is not None else H * 0.5
+        corners = [(-W / 2.0, -H / 2.0), (W / 2.0, -H / 2.0),
+                   (W / 2.0, -H / 2.0 + hr), (-W / 2.0, H / 2.0)]
+        items = gg.build_trapezoid_items(
+            f, corners, LINING_DEPTH, frame_thk=LINING_THK, glaze_thk=GLAZE_THK,
+            center=(0.0, 0.0, LINING_DEPTH / 2.0), depth_dir=(0, 0, 1), width_dir=(1, 0, 0))
+    else:
+        items = gg.build_window_items(
+            f, W, H, LINING_DEPTH,
+            frame_thk=LINING_THK, glaze_thk=GLAZE_THK, bar_thk=BAR_THK, split=split,
+            center=(0.0, 0.0, LINING_DEPTH / 2.0), depth_dir=(0, 0, 1), width_dir=(1, 0, 0))
+    rep = f.create_entity("IfcShapeRepresentation",
+                          ContextOfItems=body,
+                          RepresentationIdentifier="Body",
+                          RepresentationType="SweptSolid",
+                          Items=[solid for solid, _role in items])
+    return f.create_entity("IfcProductDefinitionShape", Representations=[rep])
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +229,8 @@ def build_golden(spec, out_dir):
     f, owner, body, storey = _base_file()
     W, H = spec["W"], spec["H"]
 
-    prod_shape = _build_geometry(f, body, W, H, spec.get("split"))
+    prod_shape = _build_geometry(f, body, W, H, spec.get("split"),
+                                 spec.get("shape"), spec.get("h_right"))
     lining, panels = _build_window_props(f, owner, spec)
 
     wtype = f.create_entity("IfcWindowType",
@@ -345,6 +356,23 @@ GOLDEN_SPECS = [
         split       = "H",   # horizontal transom
         ifc_panels  = [("TOP", "FIXEDCASEMENT"), ("BOTTOM", "FIXEDCASEMENT")],
         filename    = "DOUBLE-VERTICAL.ifc",
+    ),
+
+    # ── Trapezoid (non-rectangular) ────────────────────────────────────────────
+    dict(
+        formx_type  = "TRAPEZOID_WINDOW",
+        panel_type  = "WINDOW_PANEL_FIXED",
+        description = "Trapezoid window — fixed direct-glaze rake unit (horizontal sill, unequal "
+                      "vertical jambs, sloped head)",
+        predef      = "WINDOW",
+        part_type   = "SINGLE_PANEL",
+        shape       = "trapezoid",
+        W           = 1200.0,
+        H           = 1500.0,   # tall (left) jamb — also the OverallHeight / bbox height
+        h_right     =  750.0,   # short (right) jamb
+        split       = None,
+        ifc_panels  = [("MIDDLE", "FIXEDCASEMENT")],
+        filename    = "TRAPEZOID.ifc",
     ),
 ]
 

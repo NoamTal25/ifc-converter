@@ -21,14 +21,16 @@ Exit 0 = all fixtures pass; non-zero = a failure. Each fixture is converted into
   (incl. `IfcRelDefinesByType` — v2 never mints a type). Window GlobalId multiset identical.
   fill/void edge count identical.
 - **B — preservation.** Openings unmoved; rebuilt windows keep their exact `ObjectPlacement`;
-  `FootPrint` preserved where present; source file byte-identical after the run.
-- **C — manipulable state.** Each rebuilt window is ≥5 plain `IfcRectangleProfileDef` swept solids
-  (a 4-bar lining + ≥1 inset pane + optional mullion/transom), with **no**
-  `IfcRectangleHollowProfileDef` (Gaudi mis-renders it — §6), every Body item styled, and at least
-  one solid strictly inset on the face plane (a pane within the border).
+  the stale 2D `FootPrint` dropped (rebuilt windows are Body-only — openIFC fix, §6); source file
+  byte-identical after the run.
+- **C — manipulable state.** Each rebuilt window is ≥5 plain swept solids — `IfcRectangleProfileDef`
+  bars (orthogonal: 4-bar lining + ≥1 inset pane + optional mullion/transom) OR `IfcArbitraryClosedProfileDef`
+  strips (trapezoid: 4 mitred frame strips + 1 inset pane) — with **no** `IfcRectangleHollowProfileDef`
+  (Gaudi mis-renders it — §6), every Body item styled, and at least one solid strictly inset on the
+  face plane (a pane within the border).
 - **D — manipulate.** Parametric resize drives the **shared recipe** (the function that authored
-  every rebuilt window: build at W vs 1.5·W for single + both split topologies) → lining grows ~1.5×
-  on the driven axis only, frame border held constant. Move (rigid, size preserved, GlobalId intact).
+  every rebuilt window: build at W vs 1.5·W for single + both split topologies, plus the trapezoid
+  recipe) → lining grows ~1.5× on the driven axis only, frame border held constant. Move (rigid, size preserved, GlobalId intact).
   Rotate (geometry untouched). No new validate errors after each edit. Bbox is computed
   **analytically** from profile + placement (the geom kernel returns nondeterministic empty
   meshes on freshly-authored solids — §6).
@@ -41,10 +43,10 @@ Exit 0 = all fixtures pass; non-zero = a failure. Each fixture is converted into
 
 | Fixture | Rebuilt | Why not all |
 |---|---|---|
-| LEXFORD_OFFICE-C1 | 6 | 1 trapezoid gated |
-| SAN_JUAN_CYPRESS…-W1-L1 | 5 | 1 skylight gated |
+| LEXFORD_OFFICE-C1 | 7 | all rebuilt — trapezoid now built via TRAPEZOID.ifc (4 strips + inset pane) |
+| SAN_JUAN_CYPRESS…-W1-L1 | 6 | all rebuilt — skylight is now a FormX window (→ awning single) |
 | Sunflower_A | 4 | 1 bodiless "Square Opening" skipped |
-| Turnberry…-C1 | 8 | — (6 single + 2 double-horizontal) |
+| Turnberry…-C1 | 8 | — (all single-panel; 2 named "…-Double") |
 
 Update a baseline **only** with an intended change (new fixture, taxonomy change). A new fixture
 without an entry falls back to the looser "rebuilt ≥ 1".
